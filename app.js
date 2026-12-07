@@ -5,6 +5,7 @@ let state;
 try { state = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { state = {}; }
 let view = 'feed';
 let generating = false;
+let pendingLoginRetry = false;
 let generationNotice = '';
 const SUPABASE_URL = 'https://uavhshsfxhielvkarsff.supabase.co';
 // Publishable key is public by design; never put a Supabase secret or Gemini key here.
@@ -29,7 +30,7 @@ function render() {
   document.querySelectorAll('.nav').forEach(el => el.classList.toggle('active', el.dataset.view === view));
   let html = '';
   if (view === 'feed') {
-    html = header('Главная', 'Здесь начинается твоя история.') + `<section class="hero"><div class="hero-badge">✦ &nbsp; ТВОЯ ИСТОРИЯ НАЧИНАЕТСЯ ЗДЕСЬ</div><div class="eyebrow">✦ &nbsp; МИР ЖДЁТ ТЕБЯ</div><h2>${state.name ? `Привет, ${escapeHtml(state.name)}!` : 'Привет, это Kazahstagram'}</h2><p>${state.name ? 'Твоя история уже началась. Поделись мыслями с миром.' : 'Один персонаж. Целый мир историй. Что случится дальше — решать тебе.'}</p><button class="primary" id="open-setup">${state.name ? 'Изменить историю' : 'Создать свою историю'} <span>↗</span></button></section><div class="section-heading"><h2>Лента <span style="color:#9db18c">✳</span></h2><small>Новые истории и события</small></div><section class="composer"><div class="compose-row"><div class="avatar">${avatar()}</div><textarea id="post-input" maxlength="2000" aria-label="Текст поста" placeholder="Что у тебя нового?"></textarea></div><div class="composer-bottom"><span>✎ &nbsp; Поделись своей историей</span><button class="primary" id="publish" ${generating ? 'disabled' : ''}>${generating ? 'Мир отвечает...' : 'Опубликовать &nbsp; ↗'}</button></div></section>` + (generationNotice ? `<p class="notice" role="status">${escapeHtml(generationNotice)}</p>` : '') + (state.feed || []).map(p=>post(p, !!p.isUser)).join('') + (state.posts || []).map(p=>post(p,true)).join('') + demoPosts.map(p=>post(p)).join('') + '<p class="notice">Посты с пометкой «ДЕМО» — заранее написанные примеры. Посты с пометкой «AI» созданы нейросетью.</p>';
+    html = header('Главная', 'Здесь начинается твоя история.') + `<section class="hero"><div class="hero-badge">✦ &nbsp; ТВОЯ ИСТОРИЯ НАЧИНАЕТСЯ ЗДЕСЬ</div><div class="eyebrow">✦ &nbsp; МИР ЖДЁТ ТЕБЯ</div><h2>${state.name ? `Привет, ${escapeHtml(state.name)}!` : 'Привет, это Kazahstagram'}</h2><p>${state.name ? 'Твоя история уже началась. Поделись мыслями с миром.' : 'Один персонаж. Целый мир историй. Что случится дальше — решать тебе.'}</p><button class="primary" id="open-setup">${state.name ? 'Изменить историю' : 'Создать свою историю'} <span>↗</span></button></section><div class="section-heading"><h2>Лента <span style="color:#9db18c">✳</span></h2><small>Новые истории и события</small></div><section class="composer"><div class="compose-row"><div class="avatar">${avatar()}</div><textarea id="post-input" maxlength="2000" aria-label="Текст поста" placeholder="Что у тебя нового?"></textarea></div><div class="composer-bottom"><span>✎ &nbsp; Поделись своей историей</span><button class="primary" id="publish" ${generating ? 'disabled' : ''}>${generating ? 'Мир отвечает...' : 'Опубликовать &nbsp; ↗'}</button></div></section>` + (generationNotice ? `<p class="notice" role="status">${escapeHtml(generationNotice)}</p>` : '') + (state.pendingReaction && !generating ? `<div class="retry-card"><strong>Мир ещё не ответил на пост</strong><p>Сам пост сохранён. Можно повторить запрос, не публикуя его снова.</p><button class="primary" id="retry-reaction">Повторить запрос ↗</button><button class="retry-dismiss" id="dismiss-reaction">Оставить без ответа</button></div>` : '') + (state.feed || []).map(p=>post(p, !!p.isUser)).join('') + (state.posts || []).map(p=>post(p,true)).join('') + demoPosts.map(p=>post(p)).join('') + '<p class="notice">Посты с пометкой «ДЕМО» — заранее написанные примеры. Посты с пометкой «AI» созданы нейросетью.</p>';
   } else if (view === 'goals') {
     const tasks = [
       { done: !!state.name, title: 'Создай своего персонажа', description: 'Дай имя и историю своему герою.' },
@@ -42,14 +43,48 @@ function render() {
   } else if (view === 'messages') {
     html = header('Сообщения', 'Для разговоров, которые меняют всё.') + '<div class="panel"><h3>Пока здесь тихо ✉</h3><p>Личные чаты с персонажами появятся позже, когда мы подключим нейросеть и сюжет.</p></div>';
   } else {
-    html = header('Мой профиль', 'Персонаж, с которого всё началось.') + `<div class="panel"><div class="avatar profile-avatar">${avatar()}</div><h3>${escapeHtml(state.name || 'Твой персонаж')}</h3><div class="status">@${escapeHtml(state.username || 'username')}</div><p class="profile-bio">${escapeHtml(state.profileBio || 'Здесь будет описание твоего профиля.')}</p><div class="profile-detail"><strong>О ПЕРСОНАЖЕ</strong><p class="profile-bio">${escapeHtml(state.bio || 'История персонажа ещё не написана.')}</p></div><button class="primary" id="open-setup">${state.name ? 'Изменить профиль и мир' : 'Создать персонажа'} ↗</button><button class="reset profile-reset" id="profile-reset">↺ &nbsp; Начать заново</button></div>`;
+    html = header('Мой профиль', 'Персонаж, с которого всё началось.') + `<div class="panel"><div class="avatar profile-avatar">${avatar()}</div><h3>${escapeHtml(state.name || 'Твой персонаж')}</h3><div class="status">@${escapeHtml(state.username || 'username')}</div><p class="profile-bio">${escapeHtml(state.profileBio || 'Здесь будет описание твоего профиля.')}</p><div class="profile-detail"><strong>О ПЕРСОНАЖЕ</strong><p class="profile-bio">${escapeHtml(state.bio || 'История персонажа ещё не написана.')}</p></div><button class="primary" id="open-setup">${state.name ? 'Изменить профиль и мир' : 'Создать персонажа'} ↗</button>${useSupabase ? `<div class="account-info"><strong>ДОСТУП К НЕЙРОСЕТИ</strong><p>${accessToken ? 'Вход выполнен в этой вкладке.' : 'Войди, чтобы получать ответы нейросети.'}</p><button class="retry-dismiss" id="account-action">${accessToken ? 'Выйти из аккаунта' : 'Войти в аккаунт'}</button></div>` : ''}<button class="reset profile-reset" id="profile-reset">↺ &nbsp; Начать заново</button></div>`;
   }
   $('#main').innerHTML = html;
   if (view === 'feed' && $('#post-input')) $('#post-input').value = sessionStorage.getItem('kazahstagram-post-draft') || ''; 
   $('#open-setup')?.addEventListener('click', openSetup);
-  $('#publish')?.addEventListener('click', async () => { if (!state.name) return openSetup(); const input = $('#post-input'); const text = input.value.trim(); if (!text) { input.focus(); return; } if (useSupabase && !accessToken) { sessionStorage.setItem('kazahstagram-post-draft', text); $('#login').showModal(); return; } sessionStorage.removeItem('kazahstagram-post-draft'); const worldAtStart = state.world; state.feed = [{name:state.name,username:state.username,text,isUser:true}, ...(state.feed || [])]; if (!save()) return; generating = true; generationNotice = 'Нейросеть придумывает реакцию мира...'; render(); try { const endpoint = useSupabase ? `${SUPABASE_URL}/functions/v1/generate-feed` : './api/generate'; const headers = {'Content-Type':'application/json'}; if (useSupabase) { headers.apikey = SUPABASE_PUBLIC_KEY; headers.Authorization = `Bearer ${accessToken}`; } const response = await fetch(endpoint, {method:'POST', headers, body:JSON.stringify({name:state.name,world:state.world,scenario:state.scenario,text})}); let data; try { data = await response.json(); } catch { throw new Error('Сервер нейросети недоступен. GitHub Pages не запускает серверную часть.'); } if (!response.ok) { if (response.status === 401 && useSupabase) { accessToken = ''; sessionStorage.removeItem('kazahstagram-access-token'); } throw new Error(data.error || 'Ошибка генерации.'); } if (state.world === worldAtStart && state.name) { state.feed = [...data.posts, ...(state.feed || [])]; save(); generationNotice = 'Мир ответил на твой пост.'; } } catch (error) { generationNotice = `${error.message} Твой пост сохранён, но реакции пока не появились.`; } finally { generating = false; render(); } });
+  $('#publish')?.addEventListener('click', () => {
+    if (!state.name) return openSetup();
+    const input = $('#post-input'); const text = input.value.trim();
+    if (!text) { input.focus(); return; }
+    if (state.pendingReaction) { generationNotice = 'Сначала повтори предыдущий запрос или оставь его без ответа.'; sessionStorage.setItem('kazahstagram-post-draft', text); render(); return; }
+    if (useSupabase && !accessToken) { sessionStorage.setItem('kazahstagram-post-draft', text); pendingLoginRetry = false; $('#login').showModal(); return; }
+    const previousFeed = state.feed;
+    const pending = { id: crypto.randomUUID(), name: state.name, world: state.world, scenario: state.scenario, text };
+    state.feed = [{name:state.name,username:state.username,text,isUser:true}, ...(state.feed || [])];
+    state.pendingReaction = pending;
+    if (!save()) { state.feed = previousFeed; delete state.pendingReaction; return; }
+    sessionStorage.removeItem('kazahstagram-post-draft');
+    generateReaction(pending);
+  });
+  $('#retry-reaction')?.addEventListener('click', () => {
+    if (useSupabase && !accessToken) { pendingLoginRetry = true; $('#login').showModal(); return; }
+    generateReaction(state.pendingReaction);
+  });
+  $('#dismiss-reaction')?.addEventListener('click', () => { delete state.pendingReaction; save(); generationNotice = ''; render(); });
+  $('#account-action')?.addEventListener('click', () => { if (accessToken) { accessToken = ''; sessionStorage.removeItem('kazahstagram-access-token'); render(); } else { pendingLoginRetry = false; $('#login').showModal(); } });
   $('#profile-reset')?.addEventListener('click', resetWorld);
   $('#save-event')?.addEventListener('click', () => { state.eventAnswer = $('#event-answer').value.trim(); if (save()) { const btn = $('#save-event'); btn.textContent = 'Сохранено ✓'; } });
+}
+async function generateReaction(pending) {
+  if (!pending || generating) return;
+  generating = true; generationNotice = 'Нейросеть придумывает реакцию мира...'; render();
+  try {
+    const endpoint = useSupabase ? `${SUPABASE_URL}/functions/v1/generate-feed` : './api/generate';
+    const headers = {'Content-Type':'application/json'};
+    if (useSupabase) { headers.apikey = SUPABASE_PUBLIC_KEY; headers.Authorization = `Bearer ${accessToken}`; }
+    const response = await fetch(endpoint, {method:'POST', headers, body:JSON.stringify(pending)});
+    let data; try { data = await response.json(); } catch { throw new Error('Сервер вернул непонятный ответ. Проверь, что функция Supabase развёрнута.'); }
+    if (!response.ok) { if (response.status === 401 && useSupabase) { accessToken = ''; sessionStorage.removeItem('kazahstagram-access-token'); } throw new Error(data.error || 'Ошибка генерации.'); }
+    if (!Array.isArray(data.posts)) throw new Error('Нейросеть вернула некорректный ответ.');
+    if (state.pendingReaction?.id === pending.id) { state.feed = [...data.posts, ...(state.feed || [])]; delete state.pendingReaction; save(); generationNotice = 'Мир ответил на твой пост.'; }
+  } catch (error) { if (state.pendingReaction?.id === pending.id) generationNotice = `${error.message} Твой пост сохранён — запрос можно повторить.`; }
+  finally { generating = false; render(); }
 }
 function openSetup() { const form = $('#setup-form'); for (const key of ['name','username','profileBio','bio','world','scenario']) form.elements[key].value = state[key] || ''; form.elements.avatar.value = ''; $('#setup').showModal(); }
 $('#navigation').addEventListener('click', e => { const btn = e.target.closest('[data-view]'); if (btn) { view = btn.dataset.view; render(); window.scrollTo(0,0); } });
@@ -60,7 +95,7 @@ $('#login-form').addEventListener('submit', async e => {
     const response = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, { method:'POST', headers: { apikey: SUPABASE_PUBLIC_KEY, 'Content-Type':'application/json' }, body:JSON.stringify({ email:form.elements.email.value.trim(), password:form.elements.password.value }) });
     const data = await response.json();
     if (!response.ok || !data.access_token) throw new Error('Не удалось войти. Проверь почту и пароль, а также создан ли твой аккаунт в Supabase.');
-    accessToken = data.access_token; sessionStorage.setItem('kazahstagram-access-token', accessToken); form.elements.password.value = ''; message.textContent = ''; $('#login').close(); generationNotice = 'Вход выполнен. Теперь опубликуй свой пост.'; render();
+    accessToken = data.access_token; sessionStorage.setItem('kazahstagram-access-token', accessToken); form.elements.password.value = ''; message.textContent = ''; $('#login').close(); generationNotice = 'Вход выполнен.'; render(); if (pendingLoginRetry && state.pendingReaction) { pendingLoginRetry = false; generateReaction(state.pendingReaction); }
   } catch (err) { message.textContent = err.message || 'Не удалось связаться с Supabase.'; } finally { button.disabled = false; }
 });
 $('#top-avatar').addEventListener('click', () => { view = 'profile'; render(); });
