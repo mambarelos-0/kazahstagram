@@ -15,10 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Get website files
@@ -34,6 +31,30 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+
+  deploy:
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url || steps.retry.outputs.page_url || steps.final_retry.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
       - name: Publish website
-        id: deployment
+        id: deploy
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait for artifact before retry
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 20
+      - name: Retry publishing website
+        id: retry
+        if: steps.deploy.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before final retry
+        if: steps.deploy.outcome == 'failure' && steps.retry.outcome == 'failure'
+        run: sleep 30
+      - name: Final publishing attempt
+        id: final_retry
+        if: steps.deploy.outcome == 'failure' && steps.retry.outcome == 'failure'
         uses: actions/deploy-pages@v4
