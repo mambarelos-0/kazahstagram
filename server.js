@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 try { process.loadEnvFile(path.join(__dirname, '.env')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
 const root = __dirname;
-const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8' };
+const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.jpg': 'image/jpeg' };
 const lastRequests = new Map();
 function json(res, status, data) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(data)); }
 async function generate(req, res) {
@@ -35,7 +35,7 @@ async function generate(req, res) {
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/api/generate' && req.method === 'POST') return generate(req, res);
-  const files = { '/': 'index.html', '/style.css': 'style.css', '/app.js': 'app.js' };
+  const files = { '/': 'index.html', '/style.css': 'style.css', '/app.js': 'app.js', '/assets/world.jpg': 'assets/world.jpg' };
   const file = files[url.pathname];
   if (!file || req.method !== 'GET') { res.writeHead(404); return res.end('Not found'); }
   fs.readFile(path.join(root, file), (err, data) => {
