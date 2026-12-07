@@ -2,5 +2,11 @@
   "name": "kazahstagram",
   "version": "0.1.0",
   "private": true,
-  "scripts": { "start": "node server.js" }
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --experimental-strip-types --test tests/*.test.js"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.1"
+  }
 }
