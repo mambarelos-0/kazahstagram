@@ -47,7 +47,7 @@ async function api(path, options = {}) {
     if (response.status === 404 && path.startsWith('/functions/')) throw new Error('Функция нейросети не найдена. Проверь развёртывание generate-feed в Supabase.');
     if (response.status === 404 || detail.code === 'PGRST205' || detail.code === '42P01') throw new Error('Хранилище миров ещё не настроено. Выполни SQL для миров в Supabase.');
     if (detail.error === 'Не хватает данных для генерации.' && (path.startsWith('/functions/'))) throw new Error('Функция Supabase не приняла запрос. Проверь, что обновлена generate-feed и поля персонажа и мира заполнены.');
-    throw new Error(detail.error || detail.message || 'Не удалось связаться с Supabase. Проверь подключение и настройки.');
+    const error = new Error(detail.error || detail.message || 'Не удалось связаться с Supabase. Проверь подключение и настройки.'); error.code = detail.code; error.status = response.status; throw error;
   }
   return response.status === 204 ? null : response.json();
 }
@@ -96,7 +96,18 @@ function queueSave() {
       const expected = activeWorld.updated_at;
       // Optimistic concurrency prevents silently overwriting another device's changes.
       const nextTime = new Date(Math.max(Date.now(), new Date(expected).getTime() + 1)).toISOString();
-      const result = await api(`/rest/v1/kazahstagram_worlds?id=eq.${encodeURIComponent(worldId)}&updated_at=eq.${encodeURIComponent(expected)}&select=id,updated_at`, {method:'PATCH', headers:{Prefer:'return=representation'}, body:JSON.stringify({...storageSafe(dataSnapshot),updated_at:nextTime})});
+      const path = `/rest/v1/kazahstagram_worlds?id=eq.${encodeURIComponent(worldId)}&updated_at=eq.${encodeURIComponent(expected)}&select=id,updated_at`;
+      const options = {method:'PATCH', headers:{Prefer:'return=representation'}, body:JSON.stringify({...storageSafe(dataSnapshot),updated_at:nextTime})};
+      let result;
+      try { result = await api(path, options); }
+      catch (error) {
+        // PGRST102 is a rejected request: retry only this definite parse error,
+        // using PostgREST's documented explicit-column JSON processing path.
+        // Reuse the same optimistic version and payload; never retry ambiguous
+        // network errors that might have committed on the server.
+        if (error.status !== 400 || error.code !== 'PGRST102') throw error;
+        result = await api(`${path}&columns=title%2Cdata%2Cupdated_at`, options);
+      }
       if (!Array.isArray(result) || !result.length) throw new Error('Мир изменился на другом устройстве или доступ потерян. Локальная копия сохранена; обнови список миров и выбери, какую версию восстановить.');
       activeWorld.updated_at = result[0].updated_at || nextTime;
       if (revision === writeRevision) { saveFailed = false; syncNotice = 'Мир сохранён'; if (backupKey) localStorage.removeItem(backupKey); }
@@ -108,7 +119,15 @@ function queueSave() {
   });
   updateSync(); return saveQueue;
 }
-function updateSync() { const el = $('#sync-status'); if (el) { el.textContent = syncNotice; el.classList.toggle('sync-error', saveFailed); } const retry = $('#retry-save'); if (retry) retry.hidden = !saveFailed; }
+function downloadBackup() {
+  if (!activeWorld) return;
+  const key = recoveryKey(activeWorld.id); let data;
+  try { const backup = key && JSON.parse(localStorage.getItem(key) || 'null'); data = backup?.data || state; }
+  catch { data = state; }
+  const blob = new Blob([JSON.stringify({format:'kazahstagram-world-backup-v1',savedAt:new Date().toISOString(),data},null,2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = 'kazahstagram-world-backup.json'; document.body.appendChild(link); link.click(); link.remove(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function updateSync() { const el = $('#sync-status'); if (el) { el.textContent = syncNotice; el.classList.toggle('sync-error', saveFailed); } const retry = $('#retry-save'); if (retry) retry.hidden = !saveFailed; const download = $('#download-backup'); if (download) download.hidden = !saveFailed; }
 async function flushWorld(allowExit = false) {
   await saveQueue;
   if (saveFailed && !await queueSave()) { const key = recoveryKey(activeWorld.id); if (allowExit && key && localStorage.getItem(key) && confirm('Облачное сохранение не удалось. Вернуться к списку миров? Несохранённая копия останется на этом устройстве.')) return true; notice = 'Изменения ещё не сохранены. Проверь интернет и попробуй снова.'; renderGame(); return false; }
@@ -268,7 +287,7 @@ function renderGame() {
     html = header('Уведомления','Важное в твоём мире.') + `<div class="notifications-panel"><div class="notifications-title">✦ &nbsp; ЧТО ПРОИЗОШЛО</div>${items.length ? items.map(n=>`<button class="notification-row ${n.read ? '' : 'unread'}" data-notification="${esc(n.id)}"><span class="notification-symbol">${n.type === 'follow' ? '＋' : n.type === 'like' ? '♥' : n.type === 'message' ? '✉' : '@'}</span><span>${esc(n.text)}</span></button>`).join('') : '<p>Пока новых уведомлений нет.</p>'}</div>`;
   }
   else html = header('Профиль','Персонаж, с которого всё началось.') + `<div class="panel"><div class="avatar profile-avatar">${avatar()}</div><h3>${esc(state.name)}</h3><div class="status">@${esc(state.username)}</div><div class="follower-count"><strong>${Number(state.followers)||0}</strong> подписчиков</div><p class="profile-bio">${esc(state.profileBio || 'Здесь будет описание твоего профиля.')}</p><div class="profile-detail"><strong>ПОДПИСКИ · ${Object.values(state.accounts || {}).filter(a=>a.playerFollows).length}</strong>${Object.values(state.accounts || {}).filter(a=>a.playerFollows).map(a=>`<p><button class="author-link" data-account="${esc(a.username)}">${esc(a.name)}</button> · @${esc(a.username)}${newsBadge(a.username)}</p>`).join('') || '<p>Ты пока ни на кого не подписан.</p>'}</div><div class="profile-detail"><strong>ОТНОШЕНИЯ</strong>${knownCharacters().length ? knownCharacters().map(c=>`<p>${esc(c.name)} · @${esc(c.username)} <b>${Math.max(-100,Math.min(100,Number(c.relationship)||0))}</b></p>`).join('') : '<p>Пока нет знакомых персонажей.</p>'}</div><div class="profile-detail"><strong>О ПЕРСОНАЖЕ</strong><p class="profile-bio">${esc(state.bio || 'История персонажа ещё не написана.')}</p></div><button class="primary" id="open-setup">Изменить профиль и мир ↗</button><button class="reset profile-reset" id="profile-worlds">← &nbsp; Мои миры</button></div>`;
-  $('#main').innerHTML = `<div class="sync-line ${saveFailed ? 'sync-error' : ''}" id="sync-status" role="status">${esc(syncNotice)}</div><button class="retry-save" id="retry-save" ${saveFailed ? '' : 'hidden'}>Повторить сохранение ↻</button>` + (followerNotice ? `<div class="follower-notice" role="status">✦ ${esc(followerNotice)} <button id="dismiss-followers" aria-label="Закрыть">×</button></div>` : '') + (view !== 'feed' && notice ? `<p class="notice" role="status">${esc(notice)}</p>` : '') + html;
+  $('#main').innerHTML = `<div class="sync-line ${saveFailed ? 'sync-error' : ''}" id="sync-status" role="status">${esc(syncNotice)}</div><button class="retry-save" id="retry-save" ${saveFailed ? '' : 'hidden'}>Повторить сохранение ↻</button><button class="retry-save" id="download-backup" ${saveFailed ? '' : 'hidden'}>Скачать копию мира ↓</button>` + (followerNotice ? `<div class="follower-notice" role="status">✦ ${esc(followerNotice)} <button id="dismiss-followers" aria-label="Закрыть">×</button></div>` : '') + (view !== 'feed' && notice ? `<p class="notice" role="status">${esc(notice)}</p>` : '') + html;
   for (const [id,value] of Object.entries(drafts)) { const el=$('#'+id); if (el) el.value=value; }
   if (sameView) { window.scrollTo(scrollX,scrollY); if (chatScroll != null && $('.chat-messages')) $('.chat-messages').scrollTop=chatScroll; }
   for (const id of ['publish','send-comment','send-chat','new-event','save-event','retry-chat','retry-reaction','retry-comment','start-story']) { const button=$('#'+id); if (!button) continue; button.classList.add('action-round'); if (actionLoading===id) { button.classList.add('action-loading'); button.disabled=true; button.setAttribute('aria-busy','true'); } if (actionError===id) button.classList.add('action-error'); }
@@ -293,6 +312,7 @@ function renderGame() {
   $('#send-comment')?.addEventListener('click', sendComment);
   $('#retry-comment')?.addEventListener('click', () => { actionLoading='retry-comment'; actionError=''; continueComments(selectedPostId); });
   $('#retry-save')?.addEventListener('click', () => queueSave());
+  $('#download-backup')?.addEventListener('click', downloadBackup);
   $('#open-setup')?.addEventListener('click', () => openSetup(false));
   $('#profile-worlds')?.addEventListener('click', backToWorlds);
   $('#publish')?.addEventListener('click', async () => { const text = $('#post-input').value.trim(); if (!text) return $('#post-input').focus(); if (state.pendingReaction) { notice = 'Сначала повтори предыдущий запрос или оставь его без ответа.'; renderGame(); return; } const pending = {id:crypto.randomUUID(),mode:'post',...storyContext(),text}; state.feed = [{id:crypto.randomUUID(),name:state.name,username:state.username,text,isUser:true,replyTo:replyToPost,comment_count:5 + Math.floor(Math.random()*8)}, ...(state.feed || [])]; pending.postId = state.feed[0].id; state.pendingReaction = pending; $('#post-input').value=''; actionLoading='publish'; actionError=''; replyToPost = null; notice = 'Публикация сохранена; ждём реакцию мира.'; renderGame(); if (await queueSave()) generateReaction(pending); else { actionLoading=''; actionError='publish'; notice = 'Пост ещё не сохранён. Повтори запрос после восстановления связи.'; renderGame(); } });
