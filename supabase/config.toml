@@ -2,3 +2,6 @@ project_id = "uavhshsfxhielvkarsff"
 
 [functions.generate-feed]
 verify_jwt = false
+
+[functions.shared-generate]
+verify_jwt = false

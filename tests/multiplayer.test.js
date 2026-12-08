@@ -6,7 +6,7 @@ const { PGlite } = require('@electric-sql/pglite');
 const ids = ['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333','44444444-4444-4444-8444-444444444444'];
 async function database() {
  const db = new PGlite();
- await db.exec(`create role anon; create role authenticated; create schema auth;
+ await db.exec(`create role anon; create role authenticated; create role service_role; create schema auth;
  create table auth.users(id uuid primary key);
  create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid',true),'')::uuid $$;
  create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('test.jwt',true),''),'{}')::jsonb $$;
@@ -83,4 +83,71 @@ test('shared likes and comments are isolated, attributed and idempotent',async()
   await assert.rejects(db.query('select * from public.kazahstagram_shared_comments'),/permission denied/);await assert.rejects(db.query('select * from public.kazahstagram_shared_likes'),/permission denied/);
   await who(db,ids[0]);const other=(await create(db,'OTHER123')).id;assert.match((await call(db,'kazahstagram_shared_comment',[other,post,token,'no'])).error,/недоступен/);
  }finally{await db.close();}
+});
+
+test('shared profiles, subscriptions and conversations protect private messages from other members',async()=>{
+ const db=await database();try{
+  await db.exec('reset role');await db.exec(fs.readFileSync('supabase/migrations/20261212000000_shared_players.sql','utf8'));await db.exec('set role authenticated');
+  await who(db,ids[0]);const world=await create(db,'FRIENDS',3);
+  await who(db,ids[1]);await join(db,'FRIENDS','bob');await who(db,ids[2]);await join(db,'FRIENDS','carl');
+  await who(db,ids[3]);assert.match((await call(db,'kazahstagram_shared_players',[world.id])).error,/недоступен/);assert.match((await call(db,'kazahstagram_shared_conversation',[world.id,'aliya'])).error,/недоступен/);
+  await who(db,ids[0]);assert.equal((await call(db,'kazahstagram_shared_follow',[world.id,'bob',true])).following,true);await call(db,'kazahstagram_shared_follow',[world.id,'bob',true]);
+  await who(db,ids[1]);assert.equal((await call(db,'kazahstagram_shared_follow',[world.id,'aliya',true])).following,true);let players=await call(db,'kazahstagram_shared_players',[world.id]);assert.equal(players.find(p=>p.username==='aliya').follows_me,true);assert.equal(players.find(p=>p.username==='aliya').following,true);assert.equal(players.find(p=>p.username==='aliya').followers,1);
+  const token='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';const sent=await call(db,'kazahstagram_shared_send_message',[world.id,'aliya',token,'Секрет']);assert.ok(sent.id);assert.equal((await call(db,'kazahstagram_shared_send_message',[world.id,'aliya',token,'Секрет'])).id,sent.id);assert.match((await call(db,'kazahstagram_shared_send_message',[world.id,'carl',token,'Секрет'])).error,/другого/);
+  await who(db,ids[0]);assert.equal((await call(db,'kazahstagram_shared_conversation',[world.id,'bob']))[0].text,'Секрет');
+  await who(db,ids[2]);assert.deepEqual(await call(db,'kazahstagram_shared_conversation',[world.id,'bob']),[]);assert.deepEqual(await call(db,'kazahstagram_shared_conversation',[world.id,'aliya']),[]);await assert.rejects(db.query('select * from public.kazahstagram_shared_messages'),/permission denied/);
+  await who(db,ids[1]);await call(db,'kazahstagram_shared_follow',[world.id,'aliya',false]);await call(db,'kazahstagram_shared_follow',[world.id,'aliya',false]);players=await call(db,'kazahstagram_shared_players',[world.id]);assert.equal(players.find(p=>p.username==='aliya').following,false);
+ }finally{await db.close();}
+});
+
+test('AI batches are service-only, member-checked, idempotent and do not impersonate players',async()=>{
+ const db=await database();try{
+  await db.exec('reset role');for(const file of ['20261210000000_shared_feed.sql','20261211000000_shared_interactions.sql','20261213000000_shared_ai.sql'])await db.exec(fs.readFileSync('supabase/migrations/'+file,'utf8'));await db.exec('set role authenticated');
+  await who(db,ids[0]);const world=await create(db);const batch='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  await call(db,'kazahstagram_shared_publish',[world.id,'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','Привет']);
+  const context=await call(db,'kazahstagram_shared_ai_context',[world.id]);assert.equal(context.name,'Алия');assert.equal(context.own_action,'Привет');assert.equal(context.recent[0].text,'Привет');assert.equal(context.messages,undefined);
+  await assert.rejects(call(db,'kazahstagram_shared_ai_claim',[world.id,ids[0],batch]),/permission denied/);
+  await who(db,ids[1]);assert.match((await call(db,'kazahstagram_shared_ai_context',[world.id])).error,/недоступен/);
+  await db.exec('reset role; set role service_role');assert.match((await call(db,'kazahstagram_shared_ai_claim',[world.id,ids[1],batch])).error,/недоступен/);
+  const claim=await call(db,'kazahstagram_shared_ai_claim',[world.id,ids[0],batch]);assert.equal(claim.status,'claimed');assert.equal((await call(db,'kazahstagram_shared_ai_claim',[world.id,ids[0],batch])).status,'processing');
+  const posts=JSON.stringify([{name:'Подделка',username:'aliya',text:'fake'},{name:'Бот',username:'bot',text:'Новости'}]);const args=[world.id,ids[0],batch,claim.attempt_id,posts];
+  assert.equal((await call(db,'kazahstagram_shared_ai_finish',args)).count,1);assert.equal((await call(db,'kazahstagram_shared_ai_finish',args)).status,'done');assert.equal((await call(db,'kazahstagram_shared_ai_claim',[world.id,ids[0],batch])).status,'done');
+  await db.exec('reset role; set role authenticated');await who(db,ids[0]);const feed=await call(db,'kazahstagram_shared_feed',[world.id]);assert.equal(feed.length,2);assert.equal(feed.find(p=>p.is_ai).username,'bot');assert.equal(feed.find(p=>p.is_ai).is_mine,false);await who(db,ids[1]);assert.match((await join(db,'FRIENDS','bot')).error,/занят/);assert.equal((await join(db,'FRIENDS','friend')).id,world.id);
+ }finally{await db.close();}
+});
+
+test('shared world events remain private and publish only an explicitly chosen response',async()=>{
+ const db=await database();try{
+  await db.exec('reset role');for(const file of ['20261210000000_shared_feed.sql','20261211000000_shared_interactions.sql','20261214000000_shared_events.sql'])await db.exec(fs.readFileSync('supabase/migrations/'+file,'utf8'));await db.exec('set role authenticated');
+  await who(db,ids[0]);const world=await create(db);const token='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';const event=await call(db,'kazahstagram_shared_event_save',[world.id,token,'Тайная встреча','Личный сюжет']);assert.ok(event.id);assert.equal((await call(db,'kazahstagram_shared_event_save',[world.id,token,'Тайная встреча','Личный сюжет'])).id,event.id);
+  await who(db,ids[1]);await join(db);assert.deepEqual(await call(db,'kazahstagram_shared_events',[world.id]),[]);assert.match((await call(db,'kazahstagram_shared_event_answer',[world.id,event.id,'Присвоить',true])).error,/недоступно/);await assert.rejects(db.query('select * from public.kazahstagram_shared_private_events'),/permission denied/);
+  await who(db,ids[0]);assert.equal((await call(db,'kazahstagram_shared_event_answer',[world.id,event.id,'Я пошла на встречу',true])).status,'done');assert.equal((await call(db,'kazahstagram_shared_event_answer',[world.id,event.id,'Я пошла на встречу',true])).status,'done');
+  await who(db,ids[1]);const feed=await call(db,'kazahstagram_shared_feed',[world.id]);assert.equal(feed.length,1);assert.equal(feed[0].text,'Я пошла на встречу');assert.equal(JSON.stringify(feed).includes('Тайная встреча'),false);
+  await who(db,ids[0]);const second=await call(db,'kazahstagram_shared_event_save',[world.id,'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','Приватно','Секрет']);await call(db,'kazahstagram_shared_event_answer',[world.id,second.id,'Не публикую',false]);
+  await who(db,ids[1]);assert.equal((await call(db,'kazahstagram_shared_feed',[world.id])).length,1);
+ }finally{await db.close();}
+});
+
+test('superseded AI attempts cannot write over a retried batch',async()=>{
+ const db=await database();try{
+  await db.exec('reset role');for(const f of ['20261210000000_shared_feed.sql','20261211000000_shared_interactions.sql','20261213000000_shared_ai.sql'])await db.exec(fs.readFileSync('supabase/migrations/'+f,'utf8'));await db.exec('set role authenticated');await who(db,ids[0]);const world=await create(db);const client='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  await db.exec('reset role; set role service_role');const old=await call(db,'kazahstagram_shared_ai_claim',[world.id,ids[0],client]);await call(db,'kazahstagram_shared_ai_fail',[world.id,ids[0],client,old.attempt_id]);const current=await call(db,'kazahstagram_shared_ai_claim',[world.id,ids[0],client]);assert.notEqual(current.attempt_id,old.attempt_id);const posts=JSON.stringify([{name:'Бот',username:'bot',text:'Новый пост'}]);assert.match((await call(db,'kazahstagram_shared_ai_finish',[world.id,ids[0],client,old.attempt_id,posts])).error,/повторяется/);assert.equal((await call(db,'kazahstagram_shared_ai_finish',[world.id,ids[0],client,current.attempt_id,posts])).status,'done');await call(db,'kazahstagram_shared_ai_fail',[world.id,ids[0],client,old.attempt_id]);assert.equal((await call(db,'kazahstagram_shared_ai_claim',[world.id,ids[0],client])).status,'done');
+ }finally{await db.close();}
+});
+
+test('private AI chats isolate players and keep one recoverable, idempotent turn',async()=>{
+ const db=await database();try{
+  await db.exec('reset role');await db.exec(fs.readFileSync('supabase/migrations/20261215000000_shared_ai_chats.sql','utf8'));await db.exec('set role authenticated');
+  await who(db,ids[0]);const world=await create(db);const character=await call(db,'kazahstagram_shared_ai_character_add',[world.id,'Мира','mira','Подруга','Добрая']);assert.ok(character.id);assert.match((await call(db,'kazahstagram_shared_ai_character_add',[world.id,'Второй','two','друг','хороший'])).error,/один/);
+  const token='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';assert.equal((await call(db,'kazahstagram_shared_ai_chat_begin',[world.id,character.id,token,'Привет'])).status,'pending');assert.equal((await call(db,'kazahstagram_shared_ai_chat_begin',[world.id,character.id,token,'Привет'])).status,'pending');
+  assert.match((await call(db,'kazahstagram_shared_ai_chat_begin',[world.id,character.id,'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','Другое'])).error,/предыдущее/);
+  await who(db,ids[1]);await join(db);assert.deepEqual(await call(db,'kazahstagram_shared_ai_characters_list',[world.id]),[]);assert.match((await call(db,'kazahstagram_shared_ai_chat',[world.id,character.id])).error,/недоступен/);assert.match((await call(db,'kazahstagram_shared_ai_chat_finish',[world.id,character.id,token,'Перехват',5])).error,/недоступен/);await assert.rejects(db.query('select * from public.kazahstagram_shared_ai_turns'),/permission denied/);
+  await who(db,ids[0]);assert.equal((await call(db,'kazahstagram_shared_ai_chat',[world.id,character.id]))[0].reply,null);assert.equal((await call(db,'kazahstagram_shared_ai_chat_finish',[world.id,character.id,token,'Привет!',3])).reply,'Привет!');assert.equal((await call(db,'kazahstagram_shared_ai_chat_finish',[world.id,character.id,token,'Другой ответ',3])).reply,'Привет!');assert.equal((await call(db,'kazahstagram_shared_ai_characters_list',[world.id]))[0].relationship,3);
+ }finally{await db.close();}
+});
+
+test('combined multiplayer SQL matches migrations and can be applied twice',async()=>{
+ const files=['20261212000000_shared_players.sql','20261213000000_shared_ai.sql','20261214000000_shared_events.sql','20261215000000_shared_ai_chats.sql'];const header='-- Combined multiplayer update. Requires foundation, shared feed, and interactions migrations already applied.\n';const expected=header+files.map(f=>'\n-- Source: '+f+'\n'+fs.readFileSync('supabase/migrations/'+f,'utf8')).join('');
+ const bundle=fs.readFileSync('supabase/bundles/20261215_multiplayer_update.sql','utf8');assert.equal(bundle,expected);
+ const db=await database();try{await db.exec('reset role');for(const f of ['20261210000000_shared_feed.sql','20261211000000_shared_interactions.sql'])await db.exec(fs.readFileSync('supabase/migrations/'+f,'utf8'));await db.exec(bundle);await db.exec(bundle);await db.exec('set role authenticated');await who(db,ids[0]);const world=await create(db);assert.deepEqual(await call(db,'kazahstagram_shared_players',[world.id]).then(x=>x.map(p=>p.username)),['aliya']);}finally{await db.close();}
 });
