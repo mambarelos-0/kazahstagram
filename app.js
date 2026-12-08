@@ -154,16 +154,20 @@ function legacyStarterCount() {
   const hasReply = Object.values(state.chats || {}).some(messages=>Array.isArray(messages) && messages.some(m=>m.role === 'character'));
   return [!!state.name,postCount >= 1,!!state.eventAnswer,hasReply,postCount >= 3].filter(Boolean).length;
 }
+function prepareComments(items) {
+  for (const c of items || []) if (!Number.isFinite(c.likes)) { const followers = Number((state.accounts || {})[authorKey(c.username)]?.followers) || Number(c.followers) || 0; c.likes = Math.max(0,Math.round(followers * .012)); }
+}
 function prepareWorld() {
   if (!Number.isInteger(state.legacyUnlockedCount)) state.legacyUnlockedCount = Math.min((state.characters || []).filter(c=>!c.createdByPlayer).length,legacyStarterCount());
   registerAccounts(state.feed || []);
+  for (const p of state.feed || []) { registerAccounts(p.comments || []); prepareComments(p.comments); }
   for (const p of state.feed || []) { if (!p.id) p.id = crypto.randomUUID(); if (!p.isEvent && !Number.isFinite(p.comment_count)) p.comment_count = (p.comments || []).length || 5; }
 }
 function isUnlocked(c, index) { return !!c.createdByPlayer || (state.characters || []).slice(0,index + 1).filter(x=>!x.createdByPlayer).length <= (state.legacyUnlockedCount || 0); }
 function knownCharacters() { return (state.characters || []).filter(isUnlocked); }
 function completedGoals() { return (state.storyGoals || []).filter(g=>g.completed === true).length; }
 function availableCharacters() { return Math.max(0,((state.characters || []).length === 0 ? 1 : 0) + Math.floor(completedGoals() / 5) - (state.characters || []).filter(c=>c.createdByPlayer && !c.starter).length); }
-function storyContext() { return {name:state.name, world:state.world, scenario:state.scenario, bio:state.bio || '', recent:(state.feed || []).slice(0,6).map(p=>({name:p.name,text:p.text})), characters:knownCharacters(), accounts:[...new Map((state.feed || []).filter(p=>!p.isUser && p.name && p.username).slice(0,40).map(p=>[p.username.toLowerCase(),{name:p.name,username:p.username}])).values()].slice(0,12), goals:[...(state.storyGoals || []).filter(g=>!g.completed).slice(0,10),...(state.storyGoals || []).filter(g=>g.completed).slice(-5)].map(g=>({id:g.id,title:g.title,description:g.description,completed:!!g.completed}))}; }
+function storyContext() { return {name:state.name, world:state.world, scenario:state.scenario, bio:state.bio || '', player_followers:Math.max(0,Number(state.followers)||0), recent:(state.feed || []).slice(0,6).map(p=>({name:p.name,text:p.text})), characters:knownCharacters(), accounts:[...new Map((state.feed || []).filter(p=>!p.isUser && p.name && p.username).slice(0,40).map(p=>[p.username.toLowerCase(),{name:p.name,username:p.username}])).values()].slice(0,12), goals:[...(state.storyGoals || []).filter(g=>!g.completed).slice(0,10),...(state.storyGoals || []).filter(g=>g.completed).slice(-5)].map(g=>({id:g.id,title:g.title,description:g.description,completed:!!g.completed}))}; }
 function header(title, subtitle) { return `<div class="main-header"><div><div class="eyebrow">ТВОЙ МИР, ТВОИ ПРАВИЛА</div><h1>${title}</h1><p>${subtitle}</p></div><span class="date">✳ &nbsp; ИСТОРИЯ НАЧИНАЕТСЯ ЗДЕСЬ</span></div>`; }
 function renderGame() {
   if (!activeWorld) return;
@@ -177,7 +181,7 @@ function renderGame() {
     if (!p) html = '<div class="panel">Пост не найден. <button class="quiet-button" id="post-back">← В ленту</button></div>';
     else {
       const list = Array.isArray(p.comments) ? p.comments : [];
-      html = header('Публикация','История и обсуждение.') + `<button class="quiet-button post-back" id="post-back">← Назад в ленту</button>${post(p,true)}<section class="panel comments-page"><h3>Комментарии <span>${p.commentsLoaded || list.length ? list.length : Math.max(0,Math.min(30,Number(p.comment_count) || 0))}</span></h3>${list.length ? list.map(c=>`<div class="comment"><strong>${c.isUser ? esc(c.name) : `<button class="author-link" data-account="${esc(c.username)}">${esc(c.name)}</button>`} <small>@${esc(c.username)}</small></strong><p>${esc(c.text)}</p></div>`).join('') : `<p>${generating ? 'Создаём обсуждение…' : p.commentsLoaded ? 'Комментариев пока нет.' : 'Комментариев пока нет. Можно попросить нейросеть их написать.'}</p>`}${!p.commentsLoaded && !list.length && !generating ? '<button class="primary" id="load-comments">Создать комментарии ↗</button>' : ''}${p.pendingComment ? `<div class="retry-card"><p>Ответы пока не получены.</p><button class="primary" id="retry-comment">Повторить ↗</button></div>` : ''}<div class="comment-compose"><textarea id="comment-input" maxlength="1000" placeholder="Напиши комментарий..."></textarea><button class="primary" id="send-comment" ${generating ? 'disabled' : ''}>Отправить ↗</button></div></section>`;
+      html = header('Публикация','История и обсуждение.') + `<button class="quiet-button post-back" id="post-back">← Назад в ленту</button>${post(p,true)}<section class="panel comments-page"><h3>Комментарии <span>${p.commentsLoaded || list.length ? list.length : Math.max(0,Math.min(30,Number(p.comment_count) || 0))}</span></h3>${list.length ? list.map((c,i)=>`<div class="comment-card"><div class="comment-avatar">${esc((c.name || '?')[0].toUpperCase())}</div><div class="comment-content"><div class="comment-header"><strong>${c.isUser ? esc(c.name) : `<button class="author-link" data-account="${esc(c.username)}">${esc(c.name)}</button>`}</strong><span>@${esc(c.username)}</span></div><p>${esc(c.text)}</p><div class="comment-tools"><button data-reply-comment="${i}">Ответить</button><button data-like-comment="${i}" aria-pressed="${!!c.liked}">${c.liked ? '♥' : '♡'} ${Math.max(0,Number(c.likes)||0) + (c.liked ? 1 : 0)}</button></div></div></div>`).join('') : `<p>${generating ? 'Создаём обсуждение…' : p.commentsLoaded ? 'Комментариев пока нет.' : 'Комментариев пока нет. Можно попросить нейросеть их написать.'}</p>`}${!p.commentsLoaded && !list.length && !generating ? '<button class="primary" id="load-comments">Создать комментарии ↗</button>' : ''}${p.pendingComment ? `<div class="retry-card"><p>Ответы пока не получены.</p><button class="primary" id="retry-comment">Повторить ↗</button></div>` : ''}<div class="comment-compose"><textarea id="comment-input" maxlength="1000" placeholder="Напиши комментарий..."></textarea><button class="primary" id="send-comment" ${generating ? 'disabled' : ''}>Отправить ↗</button></div></section>`;
     }
   } else if (view === 'account') {
     const account = (state.accounts || {})[selectedAccount]; const entries = (state.feed || []).filter(p=>!p.isUser && authorKey(p.username) === selectedAccount);
@@ -206,12 +210,14 @@ function renderGame() {
   document.querySelectorAll('[data-like]').forEach(button => button.onclick = () => { const p = (state.feed || []).find(x=>x.id === button.dataset.like); if (p) { p.liked = !p.liked; queueSave(); renderGame(); } });
   document.querySelectorAll('[data-reply-post]').forEach(button => button.onclick = () => { const p = (state.feed || []).find(x=>x.id === button.dataset.replyPost); if (p) { replyToPost = {id:p.id,username:p.username,text:String(p.text).slice(0,250)}; view = 'feed'; renderGame(); $('#post-input')?.focus(); } });
   $('#cancel-reply')?.addEventListener('click', () => { replyToPost = null; renderGame(); });
+  document.querySelectorAll('[data-reply-comment]').forEach(button=>button.onclick=()=>{ const p=(state.feed||[]).find(x=>x.id===selectedPostId), c=p?.comments?.[Number(button.dataset.replyComment)], input=$('#comment-input'); if (!c || !input) return; const handle=String(c.username || '').replace(/^@+/, ''); input.value = `${input.value.trim() ? input.value.trim() + ' ' : ''}@${handle} `; input.scrollIntoView({behavior:'smooth',block:'center'}); input.focus(); });
+  document.querySelectorAll('[data-like-comment]').forEach(button=>button.onclick=()=>{ const p=(state.feed||[]).find(x=>x.id===selectedPostId), c=p?.comments?.[Number(button.dataset.likeComment)]; if (c) { c.liked=!c.liked; queueSave(); renderGame(); } });
   $('#send-comment')?.addEventListener('click', sendComment);
   $('#retry-comment')?.addEventListener('click', () => continueComments(selectedPostId));
   $('#retry-save')?.addEventListener('click', () => queueSave());
   $('#open-setup')?.addEventListener('click', () => openSetup(false));
   $('#profile-worlds')?.addEventListener('click', backToWorlds);
-  $('#publish')?.addEventListener('click', async () => { const text = $('#post-input').value.trim(); if (!text) return $('#post-input').focus(); if (state.pendingReaction) { notice = 'Сначала повтори предыдущий запрос или оставь его без ответа.'; renderGame(); return; } const pending = {id:crypto.randomUUID(),mode:'post',...storyContext(),text}; state.feed = [{id:crypto.randomUUID(),name:state.name,username:state.username,text,isUser:true,replyTo:replyToPost,comment_count:5 + Math.floor(Math.random()*8)}, ...(state.feed || [])]; state.pendingReaction = pending; replyToPost = null; const gained = 1 + Math.floor(Math.random()*5); state.followers = (Number(state.followers)||0) + gained; notice = `+${gained} подписчиков ✦`; followerNotice = `+${gained} подписчиков`; renderGame(); if (await queueSave()) generateReaction(pending); else { notice = 'Пост ещё не сохранён. Повтори запрос после восстановления связи.'; renderGame(); } });
+  $('#publish')?.addEventListener('click', async () => { const text = $('#post-input').value.trim(); if (!text) return $('#post-input').focus(); if (state.pendingReaction) { notice = 'Сначала повтори предыдущий запрос или оставь его без ответа.'; renderGame(); return; } const pending = {id:crypto.randomUUID(),mode:'post',...storyContext(),text}; state.feed = [{id:crypto.randomUUID(),name:state.name,username:state.username,text,isUser:true,replyTo:replyToPost,comment_count:5 + Math.floor(Math.random()*8)}, ...(state.feed || [])]; state.pendingReaction = pending; replyToPost = null; notice = 'Публикация сохранена; ждём реакцию мира.'; renderGame(); if (await queueSave()) generateReaction(pending); else { notice = 'Пост ещё не сохранён. Повтори запрос после восстановления связи.'; renderGame(); } });
   $('#retry-reaction')?.addEventListener('click', async () => { if (await flushWorld()) generateReaction(state.pendingReaction); });
   $('#dismiss-reaction')?.addEventListener('click', () => { delete state.pendingReaction; notice = ''; queueSave(); renderGame(); });
   document.querySelectorAll('[data-open-post]').forEach(button => button.addEventListener('click', () => { const p = (state.feed || []).find(x=>x.id === button.dataset.openPost); if (!p) return; selectedPostId = p.id; view = 'post'; notice = ''; renderGame(); if (!p.commentsLoaded && !(p.comments || []).length) generateComments(p.id); }));
@@ -229,7 +235,7 @@ function renderGame() {
     const event = state.currentEvent; state.eventAnswer = text; delete state.currentEvent;
     const action = `Событие «${event.title}»: ${event.description} Мой выбор: ${text}`.slice(0,2000);
     const pending = {id:crypto.randomUUID(),mode:'post',...storyContext(),text:action};
-    state.feed = [{id:crypto.randomUUID(),name:state.name,username:state.username,text:action,isUser:true,isEvent:true}, ...(state.feed || [])]; state.pendingReaction = pending; const gained = 1 + Math.floor(Math.random()*5); state.followers = (Number(state.followers)||0) + gained; view = 'feed'; notice = `+${gained} подписчиков ✦`; followerNotice = `+${gained} подписчиков`; renderGame();
+    state.feed = [{id:crypto.randomUUID(),name:state.name,username:state.username,text:action,isUser:true,isEvent:true}, ...(state.feed || [])]; state.pendingReaction = pending; view = 'feed'; notice = 'Решение сохранено; ждём реакцию мира.'; renderGame();
     if (await queueSave()) generateReaction(pending); else { notice = 'Ответ ещё не сохранён. Попробуй снова после восстановления связи.'; renderGame(); }
   });
   document.querySelectorAll('[data-character]').forEach(button => button.addEventListener('click', () => { selectedCharacter = Number(button.dataset.character); const c = (state.characters || [])[selectedCharacter]; if (c && state.unread?.[c.id]) { delete state.unread[c.id]; queueSave(); } notice = ''; renderGame(); }));
@@ -265,7 +271,7 @@ async function continueComments(postId) {
     if (!await flushWorld()) throw new Error('Сначала сохрани комментарий.');
     const data = await api('/functions/v1/generate-feed',{method:'POST',body:JSON.stringify({mode:'comment_reply',...storyContext(),text:`Пост @${p.username}: ${p.text}. Комментарий @${state.username}: ${p.pendingComment.text}`.slice(0,2000),comment_history:p.comments.slice(-12)})});
     if (!Array.isArray(data.comments) || !data.comments.length) throw new Error('Ответы не получены. Проверь обновление функции Supabase.');
-    if (activeWorld?.id === worldId && p.pendingComment) { registerAccounts(data.comments); p.comments.push(...data.comments); delete p.pendingComment; p.commentsLoaded = true; notice = 'Обсуждение обновлено.'; if (!await queueSave()) notice = 'Ответы пока не сохранены в облаке.'; }
+    if (activeWorld?.id === worldId && p.pendingComment) { registerAccounts(data.comments); prepareComments(data.comments); p.comments.push(...data.comments); delete p.pendingComment; p.commentsLoaded = true; notice = 'Обсуждение обновлено.'; if (!await queueSave()) notice = 'Ответы пока не сохранены в облаке.'; }
   } catch(error) { notice = error.message || 'Не удалось обновить комментарии.'; }
   finally { generating = false; renderGame(); }
 }
@@ -286,7 +292,7 @@ async function generateComments(postId) {
     if (!await queueSave()) throw new Error('Не удалось сохранить пост. Повтори сохранение и попробуй ещё раз.');
     const data = await api('/functions/v1/generate-feed',{method:'POST',body:JSON.stringify({mode:'comments',...storyContext(),text:`Пост @${item.username} (${item.name}): ${item.text}`.slice(0,2000),comment_count:Math.max(1,Math.min(30,Number(item.comment_count) || 5))})});
     if (!Array.isArray(data.comments) || !data.comments.length) throw new Error('Не удалось создать комментарии. Убедись, что функция Supabase обновлена.');
-    if (activeWorld?.id === worldId) { registerAccounts(data.comments); item.comments = data.comments; item.commentsLoaded = true; notice = ''; if (!await queueSave()) notice = 'Комментарии получены, но пока не сохранены в облаке.'; }
+    if (activeWorld?.id === worldId) { registerAccounts(data.comments); prepareComments(data.comments); item.comments = data.comments; item.commentsLoaded = true; notice = ''; if (!await queueSave()) notice = 'Комментарии получены, но пока не сохранены в облаке.'; }
   } catch(error) { notice = error.message || 'Не удалось создать комментарии.'; }
   finally { generating = false; renderGame(); }
 }
@@ -341,6 +347,9 @@ async function generateReaction(pending) {
       const dm = data.direct_message, character = dm && known.find(x=>x.username.toLowerCase() === String(dm.username || '').toLowerCase());
       if (character && typeof dm.text === 'string' && dm.text.trim()) { state.scheduledMessages ||= []; state.scheduledMessages.push({id:crypto.randomUUID(),characterId:character.id,text:dm.text.slice(0,1000),dueAt:Date.now()+30000}); scheduleDelivery(); }
       applyGoalUpdates(data.goal_updates);
+      const factor = Number(data.virality); const virality = Number.isFinite(factor) ? Math.max(.5,Math.min(1.5,factor)) : 1;
+      const gained = Math.max(1, Math.round((4 + Math.max(0,Number(state.followers)||0)*.20) * virality));
+      state.followers = Math.min(100000000,(Number(state.followers)||0) + gained); followerNotice = `+${gained} подписчиков`;
       delete state.pendingReaction; notice = 'Мир ответил на твой пост.'; await queueSave(); }
   } catch(error) { if (activeWorld?.id === worldId && state.pendingReaction?.id === pending.id) notice = `${error.message} Твой пост сохранён — запрос можно повторить.`; }
   finally { generating = false; renderGame(); }
