@@ -86,3 +86,7 @@ test('event prompt contains bounded relationship and recent chat',async()=>{
 test('Gemini upstream status is reported without response secrets',async()=>{
  providerStatus=503;const r=await invoke({...base,mode:'event'});providerStatus=200;const d=await r.json();assert.equal(r.status,502);assert.match(d.error,/503/);assert.doesNotMatch(d.error,/secret/);
 });
+
+test('20 characters are included in context and relationship changes',async()=>{
+ const chars=Array.from({length:20},(_,i)=>({name:'C'+i,username:'u'+i,description:'friend',relationship:i}));providerOutput={posts:[{name:'A',username:'a',text:'Hi'}],relationship_changes:[{username:'u19',delta:2}]};const r=await (await invoke({...base,mode:'post',text:'Hello',characters:chars})).json();assert.equal(r.relationship_changes[0].username,'u19');assert.match(lastPrompt,/\"username\":\"u19\"/);assert.match(lastPrompt,/самостоятельных поста/);
+});
