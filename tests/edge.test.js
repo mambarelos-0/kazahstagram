@@ -5,11 +5,11 @@ const env = {SUPABASE_URL:'https://unit.invalid',SUPABASE_ANON_KEY:'public',SUPA
 global.Deno = {env:{get:key=>env[key]},serve:fn=>{handler=fn;}};
 require('../supabase/functions/generate-feed/index.ts');
 const base = {name:'Алия',world:'Город',scenario:'Тайна'};
-let providerOutput, claimed = true, userAllowed = true, providerStatus = 200, lastPrompt = '';
+let providerOutput, claimed = true, userAllowed = true, providerStatus = 200, lastPrompt = '', providerSequence = [], providerCalls = 0, claimCalls = 0;
 global.fetch = async (url,opt={}) => {
   if (url.endsWith('/auth/v1/user')) return userAllowed ? Response.json({id:'abc',is_anonymous:false}) : new Response(null,{status:401});
-  if (url.includes('/rpc/')) return Response.json(claimed);
-  if (url.includes('generativelanguage')) { lastPrompt=JSON.parse(opt.body).contents[0].parts[0].text; if(providerStatus!==200) return Response.json({error:{message:'secret should not leak'}},{status:providerStatus}); return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(providerOutput)}]}}]}); }
+  if (url.includes('/rpc/')) { claimCalls++; return Response.json(claimed); }
+  if (url.includes('generativelanguage')) { providerCalls++; const status=providerSequence.length ? providerSequence.shift() : providerStatus; lastPrompt=JSON.parse(opt.body).contents[0].parts[0].text; if(status!==200) return Response.json({error:{message:'secret should not leak'}},{status}); return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(providerOutput)}]}}]}); }
   throw Error('Unexpected network call');
 };
 async function invoke(body, token = 'Bearer abc') { return handler(new Request('https://unit.invalid',{method:'POST',headers:{Authorization:token},body:JSON.stringify(body)})); }
@@ -89,4 +89,11 @@ test('Gemini upstream status is reported without response secrets',async()=>{
 
 test('20 characters are included in context and relationship changes',async()=>{
  const chars=Array.from({length:20},(_,i)=>({name:'C'+i,username:'u'+i,description:'friend',relationship:i}));providerOutput={posts:[{name:'A',username:'a',text:'Hi'}],relationship_changes:[{username:'u19',delta:2}]};const r=await (await invoke({...base,mode:'post',text:'Hello',characters:chars})).json();assert.equal(r.relationship_changes[0].username,'u19');assert.match(lastPrompt,/\"username\":\"u19\"/);assert.match(lastPrompt,/самостоятельных поста/);
+});
+
+test('temporary 503 retries once while claiming the application quota only once',async()=>{
+ providerCalls=0;claimCalls=0;providerSequence=[503,200];providerOutput={posts:[{name:'A',username:'a',text:'Hi'}]};const result=await invoke({...base,mode:'post',text:'Hello'});assert.equal(result.status,200);assert.equal(providerCalls,2);assert.equal(claimCalls,1);
+});
+test('429 is not retried and persistent 503 is attempted at most twice',async()=>{
+ providerCalls=0;providerSequence=[429];let result=await invoke({...base,mode:'comments',text:'Post'});assert.equal(result.status,429);assert.equal(providerCalls,1);providerCalls=0;providerSequence=[503,503,200];result=await invoke({...base,mode:'comments',text:'Post'});assert.equal(result.status,502);assert.equal(providerCalls,2);assert.match((await result.json()).error,/повторная попытка/);providerSequence=[];
 });
