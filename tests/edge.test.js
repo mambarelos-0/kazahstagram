@@ -75,3 +75,7 @@ test('news channels have explicit badges and a fallback for old worlds',async()=
  providerOutput={posts:[{name:'A',username:'a',text:'Hi'}]};let r=await (await invoke({...base,mode:'post',text:'Hello'})).json();assert.ok(r.posts.some(p=>p.is_news && p.username==='world_news'));
  providerOutput={posts:[{name:'Газета',username:'gazeta',text:'Новость',is_news:true}]};r=await (await invoke({...base,mode:'start'})).json();assert.equal(r.posts.length,1);assert.equal(r.posts[0].is_news,true);
 });
+
+test('character profile validates account and model response',async()=>{
+ assert.equal((await invoke({...base,mode:'character_profile'})).status,400);providerOutput={description:'Горожанин',personality:'Смелый'};let r=await (await invoke({...base,mode:'character_profile',account:{name:'A',username:'a',posts:['Привет']}})).json();assert.equal(r.description,'Горожанин');providerOutput={description:'Только описание'};assert.equal((await invoke({...base,mode:'character_profile',account:{name:'A',username:'a'}})).status,502);
+});
