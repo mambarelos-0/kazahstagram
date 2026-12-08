@@ -8,7 +8,7 @@ const tick = () => new Promise(r=>setTimeout(r,20));
 function harness() {
   const dom = new JSDOM(html,{url:'https://mambarelos-0.github.io/kazahstagram/',runScripts:'outside-only'}); const w = dom.window;
   w.HTMLDialogElement.prototype.showModal = function(){this.open = true}; w.HTMLDialogElement.prototype.close = function(){this.open = false}; const originalSetTimeout=w.setTimeout.bind(w); w.setTimeout=(fn,ms,...args)=>ms===60000 ? (w.heroTimerCallback=fn, 0) : originalSetTimeout(fn,ms,...args); w.scrollTo=()=>{}; w.HTMLElement.prototype.scrollIntoView=()=>{}; w.alert=()=>{}; w.confirm=()=>true; w.prompt=()=> 'Нашёл ключ и поговорил с жителем';
-  const db = {rows:[], failSave:false, generateCalls:0, modes:[], autoGoal:false, goalCountOverride:null, social:false, lastPayload:null, chatGate:null, failMode:null, strictJson:false, rejectStandardPatch:false, patchRequests:[], shared:[], sharedPosts:[], sharedCalls:[], sharedFailPublish:false};
+  const db = {rows:[], failSave:false, generateCalls:0, modes:[], autoGoal:false, goalCountOverride:null, social:false, lastPayload:null, chatGate:null, failMode:null, strictJson:false, rejectStandardPatch:false, patchRequests:[], shared:[], sharedPosts:[], sharedCalls:[], sharedFailPublish:false, sharedComments:[], sharedFailComment:false};
   w.fetch = async (url,opt={}) => {
     if (url.includes('/auth/v1/token?grant_type=password')) return Response.json({access_token:'token',refresh_token:'refresh',expires_in:3600,user:{id:'user1'}});
     if (url.includes('kazahstagram_worlds') && !opt.method) return Response.json(db.rows);
@@ -20,6 +20,9 @@ function harness() {
       if(mode==='kazahstagram_create_shared_world'){const world={id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',title:data.p_title,scenario:data.p_scenario,max_players:data.p_max_players,players:1,is_owner:true,code:data.p_code || 'GENERATEDCODE',character:{name:data.p_name,username:data.p_username}};db.shared.push(world);return Response.json({id:world.id,code:world.code});}
       if(mode==='kazahstagram_join_shared_world')return Response.json({error:'Код не найден'});
       if(mode==='kazahstagram_shared_feed')return Response.json(db.sharedPosts);
+      if(mode==='kazahstagram_shared_set_like'){const post=db.sharedPosts.find(p=>p.id===data.p_post_id);post.liked=data.p_liked;post.likes=data.p_liked?1:0;return Response.json({liked:data.p_liked});}
+      if(mode==='kazahstagram_shared_comments_list')return Response.json(db.sharedComments.filter(c=>c.post===data.p_post_id));
+      if(mode==='kazahstagram_shared_comment'){if(!db.sharedComments.some(c=>c.client===data.p_client_id))db.sharedComments.push({id:'comment',post:data.p_post_id,client:data.p_client_id,text:data.p_text,name:'Friend',username:'friend',is_mine:true});if(db.sharedFailComment){db.sharedFailComment=false;throw Error('offline');}return Response.json({id:'comment'});}
       if(mode==='kazahstagram_shared_publish'){if(!db.sharedPosts.some(x=>x.client===data.p_client_id)) db.sharedPosts.push({id:'post',client:data.p_client_id,text:data.p_text,name:'Hero',username:'hero',is_mine:true});if(db.sharedFailPublish){db.sharedFailPublish=false;throw Error('offline');}return Response.json({id:'post'});}
       throw Error('unexpected rpc '+mode);
     }
@@ -180,4 +183,12 @@ test('joining a shared world sends only invitation and character data, and displ
  const {w,db,load}=harness();load();await login(w);await tick();w.document.querySelector('#shared-join').click();const f=w.document.querySelector('#shared-form');
  assert.equal(f.elements.title,undefined);f.elements.code.value='FRIENDS';f.elements.name.value='Друг';f.elements.username.value='friend';f.elements.description.value='Друг';f.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();
  const req=db.sharedCalls.find(c=>c.mode==='kazahstagram_join_shared_world');assert.deepEqual(Object.keys(req.data).sort(),['p_code','p_description','p_name','p_username']);assert.match(w.document.querySelector('#shared-form-status').textContent,/Код не найден/);
+});
+
+test('shared likes and separate comments preserve drafts and retry without duplicates',async()=>{
+ const {w,db,load}=harness();db.shared=[{id:'world1',title:'Мир',scenario:'История',players:2,max_players:2,is_owner:false,character:{name:'Друг',username:'friend'}}];db.sharedPosts=[{id:'post1',name:'Автор',username:'author',text:'Пост',likes:0,liked:false,comments:0}];load();await login(w);await tick();w.document.querySelector('[data-shared-id]').click();await tick();
+ const draft=w.document.querySelector('#shared-post-text');draft.value='Неотправленный пост';draft.dispatchEvent(new w.Event('input'));w.document.querySelector('[data-shared-like]').click();await tick();await tick();assert.equal(w.document.querySelector('[data-shared-like]').getAttribute('aria-pressed'),'true');assert.equal(db.sharedCalls.find(c=>c.mode==='kazahstagram_shared_set_like').data.p_liked,true);
+ w.document.querySelector('[data-shared-comments]').click();await tick();assert.ok(w.document.querySelector('#shared-comment-form'));const field=w.document.querySelector('#shared-comment-text');field.value='<img src=x> Привет';field.dispatchEvent(new w.Event('input'));db.sharedFailComment=true;const form=w.document.querySelector('#shared-comment-form');form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();assert.equal(field.readOnly,true);assert.match(w.document.querySelector('#shared-comment-status').textContent,/не подтверждена/);
+ form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();await tick();assert.equal(db.sharedComments.length,1);assert.match(w.document.querySelector('#shared-comments').textContent,/<img src=x> Привет/);assert.equal(w.document.querySelector('#shared-comments img'),null);
+ const calls=db.sharedCalls.filter(c=>c.mode==='kazahstagram_shared_comment');assert.equal(calls[0].data.p_client_id,calls[1].data.p_client_id);w.document.querySelector('#discussion-back').click();await tick();assert.equal(w.document.querySelector('#shared-post-text').value,'Неотправленный пост');
 });

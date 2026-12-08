@@ -69,3 +69,18 @@ test('shared feed is member-only, identifies authors and safely deduplicates ret
   await call(db,'kazahstagram_shared_publish',[world.id,token,'Ответ']);const updated=await call(db,'kazahstagram_shared_feed',[world.id]);assert.equal(updated.length,2);assert.ok(updated.find(p=>p.text==='Ответ').is_mine);
  }finally{await db.close();}
 });
+
+test('shared likes and comments are isolated, attributed and idempotent',async()=>{
+ const db=await database();try{
+  await db.exec('reset role');for(const file of ['20261210000000_shared_feed.sql','20261211000000_shared_interactions.sql'])await db.exec(fs.readFileSync('supabase/migrations/'+file,'utf8'));await db.exec('set role authenticated');
+  await who(db,ids[0]);const world=await create(db), token='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';const post=(await call(db,'kazahstagram_shared_publish',[world.id,token,'Пост'])).id;
+  await who(db,ids[1]);assert.match((await call(db,'kazahstagram_shared_set_like',[world.id,post,true])).error,/недоступен/);assert.match((await call(db,'kazahstagram_shared_comments_list',[world.id,post])).error,/недоступен/);assert.match((await call(db,'kazahstagram_shared_comment',[world.id,post,token,'Текст'])).error,/недоступен/);
+  await join(db);assert.equal((await call(db,'kazahstagram_shared_set_like',[world.id,post,true])).liked,true);await call(db,'kazahstagram_shared_set_like',[world.id,post,true]);
+  const first=await call(db,'kazahstagram_shared_comment',[world.id,post,token,'Привет']);assert.ok(first.id);assert.equal((await call(db,'kazahstagram_shared_comment',[world.id,post,token,'Привет'])).id,first.id);assert.match((await call(db,'kazahstagram_shared_comment',[world.id,post,token,'другое'])).error,/другого/);
+  let feed=await call(db,'kazahstagram_shared_feed',[world.id]);assert.equal(feed[0].likes,1);assert.equal(feed[0].comments,1);assert.equal(feed[0].liked,true);
+  let comments=await call(db,'kazahstagram_shared_comments_list',[world.id,post]);assert.equal(comments[0].username,'bob');assert.equal(comments[0].is_mine,true);
+  await call(db,'kazahstagram_shared_set_like',[world.id,post,false]);await call(db,'kazahstagram_shared_set_like',[world.id,post,false]);feed=await call(db,'kazahstagram_shared_feed',[world.id]);assert.equal(feed[0].likes,0);
+  await assert.rejects(db.query('select * from public.kazahstagram_shared_comments'),/permission denied/);await assert.rejects(db.query('select * from public.kazahstagram_shared_likes'),/permission denied/);
+  await who(db,ids[0]);const other=(await create(db,'OTHER123')).id;assert.match((await call(db,'kazahstagram_shared_comment',[other,post,token,'no'])).error,/недоступен/);
+ }finally{await db.close();}
+});

@@ -680,3 +680,8 @@ dialog form{padding:32px}
 #shared-feed{max-width:760px;margin:0 auto}
 @media(max-width:600px){.shared-worlds .worlds-subheading{align-items:flex-start;gap:15px;flex-direction:column}.shared-form,.shared-composer,.shared-code{padding:20px}}
 @media (hover:none) and (pointer:coarse){.shared-composer textarea,.form-grid select{font-size:16px}}
+.shared-discussion-post,#shared-comments{max-width:760px;margin:22px auto}
+.shared-comment{display:flex;align-items:flex-start;gap:12px;padding:16px 20px;margin-bottom:10px}
+.shared-comment .comment-content{min-width:0}
+.shared-comment .comment-content p{overflow-wrap:anywhere}
+.post-actions [data-shared-like][aria-pressed=true]{background:var(--orange-soft);color:var(--orange)}
