@@ -64,6 +64,23 @@ function recoverWorld(world) {
   } catch {}
   return world.data || {};
 }
+// PostgREST rejects lone UTF-16 surrogates, which can arise when truncating
+// text containing emoji. PostgreSQL jsonb also cannot store NUL characters.
+// Only repair those invalid code units in the outgoing snapshot; never mutate
+// the in-memory world or the local recovery copy.
+function storageString(value) {
+  return value.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF\u0000]/g, match=>match.length === 2 ? match : '\uFFFD');
+}
+function storageSafe(value) {
+  if (typeof value === 'string') return storageString(value);
+  if (Array.isArray(value)) return value.map(storageSafe);
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value).map(([key,val])=>[storageString(key),storageSafe(val)]);
+    if (new Set(entries.map(([key])=>key)).size !== entries.length) throw new Error('Не удалось безопасно подготовить данные мира: совпали исправленные имена полей. Локальная копия сохранена.');
+    return Object.fromEntries(entries);
+  }
+  return value;
+}
 function queueSave() {
   if (!activeWorld) return Promise.resolve(false);
   const worldId = activeWorld.id;
@@ -79,13 +96,13 @@ function queueSave() {
       const expected = activeWorld.updated_at;
       // Optimistic concurrency prevents silently overwriting another device's changes.
       const nextTime = new Date(Math.max(Date.now(), new Date(expected).getTime() + 1)).toISOString();
-      const result = await api(`/rest/v1/kazahstagram_worlds?id=eq.${encodeURIComponent(worldId)}&updated_at=eq.${encodeURIComponent(expected)}&select=id,updated_at`, {method:'PATCH', headers:{Prefer:'return=representation'}, body:JSON.stringify({...dataSnapshot,updated_at:nextTime})});
+      const result = await api(`/rest/v1/kazahstagram_worlds?id=eq.${encodeURIComponent(worldId)}&updated_at=eq.${encodeURIComponent(expected)}&select=id,updated_at`, {method:'PATCH', headers:{Prefer:'return=representation'}, body:JSON.stringify({...storageSafe(dataSnapshot),updated_at:nextTime})});
       if (!Array.isArray(result) || !result.length) throw new Error('Мир изменился на другом устройстве или доступ потерян. Локальная копия сохранена; обнови список миров и выбери, какую версию восстановить.');
       activeWorld.updated_at = result[0].updated_at || nextTime;
       if (revision === writeRevision) { saveFailed = false; syncNotice = 'Мир сохранён'; if (backupKey) localStorage.removeItem(backupKey); }
       return true;
     } catch (error) {
-      if (revision === writeRevision) { saveFailed = true; syncNotice = `Не удалось сохранить: ${error.message} ${backupSaved ? 'Есть копия на этом устройстве.' : 'Копию на устройстве создать не удалось — не закрывай страницу.'}`; }
+      if (revision === writeRevision) { saveFailed = true; const detail = /Empty or invalid json/i.test(error.message || '') ? 'Supabase не принял данные мира (Empty or invalid json). Попробуй обновить сайт и повторить сохранение.' : error.message; syncNotice = `Не удалось сохранить: ${detail} ${backupSaved ? 'Есть копия на этом устройстве.' : 'Копию на устройстве создать не удалось — не закрывай страницу.'}`; }
       return false;
     } finally { if (activeWorld?.id === worldId) updateSync(); }
   });
