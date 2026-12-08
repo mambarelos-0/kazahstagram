@@ -158,6 +158,12 @@ function prepareComments(items) {
   for (const c of items || []) if (!Number.isFinite(c.likes)) { const followers = Number((state.accounts || {})[authorKey(c.username)]?.followers) || Number(c.followers) || 0; c.likes = Math.max(0,Math.round(followers * .012)); }
 }
 function prepareWorld() {
+  if (!Array.isArray(state.currentGoalIds)) {
+    const all = state.storyGoals || [], done = all.filter(g=>g.completed), active = all.filter(g=>!g.completed);
+    const completedInBatch = done.length % 5;
+    const kept = active.length ? [...(completedInBatch ? done.slice(-completedInBatch) : []), ...active.slice(-(5 - completedInBatch))] : all.slice(-5);
+    state.currentGoalIds = kept.map(g=>g.id);
+  }
   if (!Number.isInteger(state.legacyUnlockedCount)) state.legacyUnlockedCount = Math.min((state.characters || []).filter(c=>!c.createdByPlayer).length,legacyStarterCount());
   registerAccounts(state.feed || []);
   for (const p of state.feed || []) { registerAccounts(p.comments || []); prepareComments(p.comments); }
@@ -165,9 +171,10 @@ function prepareWorld() {
 }
 function isUnlocked(c, index) { return !!c.createdByPlayer || (state.characters || []).slice(0,index + 1).filter(x=>!x.createdByPlayer).length <= (state.legacyUnlockedCount || 0); }
 function knownCharacters() { return (state.characters || []).filter(isUnlocked); }
+function currentGoals() { const ids = new Set(state.currentGoalIds || []); return (state.storyGoals || []).filter(g=>ids.has(g.id)); }
 function completedGoals() { return (state.storyGoals || []).filter(g=>g.completed === true).length; }
 function availableCharacters() { return Math.max(0,((state.characters || []).length === 0 ? 1 : 0) + Math.floor(completedGoals() / 5) - (state.characters || []).filter(c=>c.createdByPlayer && !c.starter).length); }
-function storyContext() { return {name:state.name, world:state.world, scenario:state.scenario, bio:state.bio || '', player_followers:Math.max(0,Number(state.followers)||0), recent:(state.feed || []).slice(0,6).map(p=>({name:p.name,text:p.text})), characters:knownCharacters(), accounts:[...new Map((state.feed || []).filter(p=>!p.isUser && p.name && p.username).slice(0,40).map(p=>[p.username.toLowerCase(),{name:p.name,username:p.username}])).values()].slice(0,12), goals:[...(state.storyGoals || []).filter(g=>!g.completed).slice(0,10),...(state.storyGoals || []).filter(g=>g.completed).slice(-5)].map(g=>({id:g.id,title:g.title,description:g.description,completed:!!g.completed}))}; }
+function storyContext() { return {name:state.name, world:state.world, scenario:state.scenario, bio:state.bio || '', player_followers:Math.max(0,Number(state.followers)||0), recent:(state.feed || []).slice(0,6).map(p=>({name:p.name,text:p.text})), characters:knownCharacters(), accounts:[...new Map((state.feed || []).filter(p=>!p.isUser && p.name && p.username).slice(0,40).map(p=>[p.username.toLowerCase(),{name:p.name,username:p.username}])).values()].slice(0,12), goals:[...currentGoals().filter(g=>!g.completed),...(state.storyGoals || []).filter(g=>g.completed).slice(-5)].map(g=>({id:g.id,title:g.title,description:g.description,completed:!!g.completed}))}; }
 function header(title, subtitle) { return `<div class="main-header"><div><div class="eyebrow">ТВОЙ МИР, ТВОИ ПРАВИЛА</div><h1>${title}</h1><p>${subtitle}</p></div><span class="date">✳ &nbsp; ИСТОРИЯ НАЧИНАЕТСЯ ЗДЕСЬ</span></div>`; }
 function renderGame() {
   if (!activeWorld) return;
@@ -187,7 +194,7 @@ function renderGame() {
     const account = (state.accounts || {})[selectedAccount]; const entries = (state.feed || []).filter(p=>!p.isUser && authorKey(p.username) === selectedAccount);
     html = header('Профиль','Аккаунт твоего мира.') + `<button class="quiet-button post-back" id="account-back">← Назад в ленту</button><div class="panel"><div class="avatar profile-avatar">${esc((account?.name || '?')[0])}</div><h3>${esc(account?.name || 'Аккаунт')}</h3><div class="status">@${esc(account?.username || selectedAccount)}</div><p>${esc(account?.bio || 'Описание этого аккаунта пока не было создано.')}</p><div class="follower-count"><strong>${Number(account?.followers)||0}</strong> подписчиков</div></div><div class="section-heading account-posts"><h2>Публикации</h2></div>${entries.map(p=>post(p)).join('')}`;
   } else if (view === 'goals') {
-    const tasks = state.storyGoals || [], done = completedGoals(), credits = availableCharacters(), count = (state.characters || []).length;
+    const tasks = currentGoals(), done = completedGoals(), credits = availableCharacters(), count = (state.characters || []).length;
     const canGenerate = tasks.length === 0 || tasks.every(g=>g.completed);
     html = header('Цели','История развивается через твои поступки.') + `<div class="progress-card"><div><div class="eyebrow">СЮЖЕТНЫЙ ПРОГРЕСС</div><h2>${done} выполнено</h2><p>За каждые 5 целей можно создать главного персонажа.</p></div><div class="progress-number">${done % 5}<small> / 5</small></div></div>${credits ? `<div class="reward-card"><strong>✦ ${(state.characters || []).length === 0 ? 'Создай первого персонажа' : 'Доступен новый персонаж'}</strong><p>Наград доступно: ${credits}. ${count >= 15 ? 'Достигнут предел — 15 персонажей.' : 'Опиши его характер и добавь в историю.'}</p><button class="primary" id="create-character" ${count >= 15 ? 'disabled' : ''}>Создать персонажа ↗</button></div>` : ''}${tasks.length ? `<div class="goal-list">${tasks.map(g=>`<div class="goal-item story-goal"><div class="goal-check ${g.completed ? 'done' : ''}">${g.completed ? '✓' : '✧'}</div><div><strong>${esc(g.title)}</strong><p>${esc(g.description)}</p>${g.reason ? `<p class="goal-reason">${esc(g.reason)}</p>` : ''}${!g.completed ? `<button class="quiet-button goal-check-button" data-check-goal="${esc(g.id)}" ${generating ? 'disabled' : ''}>Проверить выполнение ↗</button>` : ''}</div><span>${g.completed ? 'ВЫПОЛНЕНО' : 'В ПРОЦЕССЕ'}</span></div>`).join('')}</div>` : '<div class="panel"><h3>Твоя история ждёт целей ✦</h3><p>Нейросеть придумает задания по сценарию и событиям твоего мира.</p></div>'}${canGenerate ? `<button class="primary goal-generate" id="generate-goals" ${generating ? 'disabled' : ''}>${tasks.length ? 'Новые сюжетные цели' : 'Придумать сюжетные цели'} ↗</button>` : `<button class="quiet-button goal-generate" id="replace-goals" ${generating ? 'disabled' : ''}>Заменить невыполненные цели ↻</button>`}<p class="notice">Цели проверяются нейросетью по действиям и недавним событиям. При необходимости опиши, что ты сделал. Нейросеть может ошибаться.</p>`;
   } else if (view === 'event') {
@@ -297,13 +304,20 @@ async function generateComments(postId) {
   finally { generating = false; renderGame(); }
 }
 async function generateGoals(replace = false) {
-  if (generating || !activeWorld || (!replace && (state.storyGoals || []).some(g=>!g.completed))) return;
-  const worldId = activeWorld.id; generating = true; notice = 'Придумываем сюжетные цели…'; renderGame();
+  if (generating || !activeWorld || (!replace && currentGoals().some(g=>!g.completed))) return;
+  const worldId = activeWorld.id; const batch = currentGoals(); const toReplace = replace ? batch.filter(g=>!g.completed) : []; const countNeeded = replace ? toReplace.length : 5; if (!countNeeded) return; generating = true; notice = 'Придумываем сюжетные цели…'; renderGame();
   try {
     if (!await flushWorld()) throw new Error('Сначала сохрани изменения мира.');
-    const data = await api('/functions/v1/generate-feed',{method:'POST',body:JSON.stringify({mode:'goals',...storyContext()})});
-    if (!Array.isArray(data.goals) || !data.goals.length) throw new Error('Не удалось создать цели. Проверь, что ты обновил функцию generate-feed в Supabase после принятия PR №10.');
-    if (activeWorld?.id === worldId) { state.storyGoals ||= []; if (replace) state.storyGoals = state.storyGoals.filter(g=>g.completed); state.storyGoals.push(...data.goals.slice(0,5).map(g=>({id:crypto.randomUUID(),title:g.title,description:g.description,completed:false}))); notice = 'Новые сюжетные цели готовы.'; if (!await queueSave()) notice = 'Цели созданы, но ещё не сохранены в облаке.'; }
+    const data = await api('/functions/v1/generate-feed',{method:'POST',body:JSON.stringify({mode:'goals',...storyContext(),goal_count:countNeeded})});
+    if (!Array.isArray(data.goals) || data.goals.length < countNeeded || data.goals.slice(0,countNeeded).some(g=>!g || typeof g.title !== 'string' || !g.title.trim() || typeof g.description !== 'string' || !g.description.trim())) throw new Error('Нейросеть вернула недостаточно целей. Старые цели сохранены — попробуй ещё раз.');
+    if (activeWorld?.id === worldId) {
+      state.storyGoals ||= [];
+      const newGoals = data.goals.slice(0,countNeeded).map(g=>({id:crypto.randomUUID(),title:g.title,description:g.description,completed:false}));
+      if (replace) { const replaced = new Set(toReplace.map(g=>g.id)); state.storyGoals = state.storyGoals.filter(g=>!replaced.has(g.id)); }
+      state.storyGoals.push(...newGoals);
+      state.currentGoalIds = [...(replace ? batch.filter(g=>g.completed).map(g=>g.id) : []), ...newGoals.map(g=>g.id)];
+      notice = 'Новые сюжетные цели готовы.'; if (!await queueSave()) notice = 'Цели созданы, но ещё не сохранены в облаке.';
+    }
   } catch(error) { notice = error.message || 'Не удалось создать цели.'; }
   finally { generating = false; renderGame(); }
 }
