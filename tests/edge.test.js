@@ -105,11 +105,15 @@ test('real player username is passed to Gemini and model placeholder is correcte
 });
 
 test('generation distinguishes independent world stories and the author of a commented post',async()=>{
- providerOutput={posts:[{name:'A',username:'a',text:'Дела города'}]};await invoke({...base,username:'aliya',mode:'post',text:'Мой пост'});assert.match(lastPrompt,/не менее двух третей постов/);assert.match(lastPrompt,/Не более трети постов/);
+ providerOutput={posts:[{name:'A',username:'a',text:'Дела города'}]};await invoke({...base,username:'aliya',mode:'post',text:'Мой пост'});assert.match(lastPrompt,/несколько разных аккаунтов по существу реагируют/);assert.match(lastPrompt,/не перефразируй недавние посты/);assert.match(lastPrompt,/не группируй их по шаблону/);assert.doesNotMatch(lastPrompt,/не менее двух третей|Не более трети/);
  providerOutput={comments:[{name:'B',username:'b',text:'Обсуждаю тему'}]};await invoke({...base,username:'aliya',mode:'comments',text:'Пост @mira: Концерт',post_author:{name:'Мира',username:'mira',is_player:false}});assert.match(lastPrompt,/автор поста, player — читатель/);assert.match(lastPrompt,/"post_author":\{"name":"Мира","username":"mira","is_player":false\}/);
  await invoke({...base,username:'aliya',mode:'comment_reply',text:'Ответ',post_author:{name:'Мира',username:'mira',is_player:false}});assert.match(lastPrompt,/остальные продолжают обсуждать тему поста/);
 });
 
 test('a post author actually named player is not rewritten to the reader',async()=>{
  providerOutput={comments:[{name:'Ada',username:'ada',text:'@player отличная идея'}]};const response=await invoke({...base,username:'aliya',mode:'comments',text:'Пост @player',post_author:{name:'Автор',username:'player',is_player:false}});assert.equal((await response.json()).comments[0].text,'@player отличная идея');
+});
+
+test('AI gets bounded recent world history and can distinguish human and bot accounts',async()=>{
+ providerOutput={posts:[{name:'B',username:'b',text:'Пост'}]};const recent=Array.from({length:20},(_,i)=>({name:'Автор',username:'u'+i,text:'Сюжет '+i}));const response=await invoke({...base,mode:'post',username:'aliya',text:'Мой пост',recent,accounts:[{name:'Боб',username:'bob',is_player:true},{name:'Мира',username:'mira',is_player:false}]});assert.equal(response.status,200);assert.match(lastPrompt,/"username":"u15"/);assert.doesNotMatch(lastPrompt,/"username":"u16"/);assert.match(lastPrompt,/"username":"bob"[^}]*"is_player":true/);assert.match(lastPrompt,/"username":"mira"[^}]*"is_player":false/);assert.match(lastPrompt,/не создавай посты от их имени/);
 });
