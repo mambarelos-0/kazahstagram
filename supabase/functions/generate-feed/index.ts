@@ -40,7 +40,7 @@ Deno.serve(async (req: Request) => {
     if (mode === 'goal_check' && !goals([data.target_goal]).length) return reply(400, { error: 'Не найдена цель для проверки.' });
     const limit = await fetch(`${url}/rest/v1/rpc/kazahstagram_claim_generation`, { method:'POST', headers:{apikey:service, Authorization:`Bearer ${service}`, 'Content-Type':'application/json'}, body:JSON.stringify({player_id:user.id}) });
     if (!limit.ok) return reply(503, { error: 'Ограничитель запросов не настроен. Проверь SQL из инструкции.' });
-    if (await limit.json() !== true) return reply(429, { error: 'Подожди минуту или попробуй завтра: достигнут лимит генераций.' });
+    if (await limit.json() !== true) return reply(429, { error: 'Достигнут лимит генераций: подожди минуту или попробуй завтра.' });
     const model = Deno.env.get('GEMINI_MODEL') || 'gemini-3.5-flash-lite';
     if (!/^[a-zA-Z0-9._-]+$/.test(model)) return reply(503, { error: 'Неверная настройка модели Gemini.' });
     const requestedComments = Math.max(1,Math.min(30,Math.round(Number(data.comment_count) || 5)));
