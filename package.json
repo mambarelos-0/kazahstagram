@@ -7,6 +7,7 @@
     "test": "node --experimental-strip-types --test tests/*.test.js"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.2",
     "jsdom": "^31.0.1"
   }
 }
