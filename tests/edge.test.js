@@ -62,3 +62,7 @@ test('comment follow-ups and optional delayed character message',async()=>{
   providerOutput={comments:[{name:'A',username:'a',text:'@aliya Привет',bio:'читатель',followers:200}]}; const reply=await (await invoke({...base,mode:'comment_reply',text:'комментарий'})).json();assert.equal(reply.comments[0].followers,200);
   providerOutput={reply:'Привет',relationship_delta:1,follow_up:'Я кое-что вспомнил'}; const chat=await (await invoke({...base,mode:'chat',text:'привет'})).json();assert.equal(chat.follow_up,'Я кое-что вспомнил');
 });
+
+test('virality is bounded for follower growth',async()=>{
+ providerOutput={posts:[{name:'A',username:'a',text:'News'}],virality:99};const r=await (await invoke({...base,mode:'post',text:'hello'})).json();assert.equal(r.virality,1.5);
+});
