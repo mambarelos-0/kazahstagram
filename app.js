@@ -9,7 +9,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;',
 let session = null, state = {}, activeWorld = null, worlds = [], view = 'feed';
 let busy = false, generating = false, notice = '', syncNotice = '', refreshPromise = null;
 let saveQueue = Promise.resolve(true), saveFailed = false, writeRevision = 0;
-let selectedCharacter = null, selectedPostId = null;
+let selectedCharacter = null, selectedPostId = null, followerNotice = '';
 try { session = JSON.parse(localStorage.getItem(SESSION_KEY)); } catch { localStorage.removeItem(SESSION_KEY); }
 // One-time cleanup of old local posts, as requested. This runs separately in each browser.
 try {
@@ -46,6 +46,7 @@ async function api(path, options = {}) {
     if (response.status === 401) throw new Error('Вход истёк. Войди в аккаунт ещё раз.');
     if (response.status === 404 && path.startsWith('/functions/')) throw new Error('Функция нейросети не найдена. Проверь развёртывание generate-feed в Supabase.');
     if (response.status === 404 || detail.code === 'PGRST205' || detail.code === '42P01') throw new Error('Хранилище миров ещё не настроено. Выполни SQL для миров в Supabase.');
+    if (detail.error === 'Не хватает данных для генерации.' && (path.startsWith('/functions/'))) throw new Error('Функция Supabase не приняла запрос. Проверь, что обновлена generate-feed и поля персонажа и мира заполнены.');
     throw new Error(detail.error || detail.message || 'Не удалось связаться с Supabase. Проверь подключение и настройки.');
   }
   return response.status === 204 ? null : response.json();
@@ -131,8 +132,8 @@ async function createWorld(data) {
 async function logout() { if (activeWorld && !await flushWorld(true)) return; rememberSession(null); activeWorld = null; state = {}; renderLanding(); }
 function post(p, detailed = false) {
   const own = !!p.isUser;
-  const button = detailed ? '' : `<button type="button" class="post-comments-button" data-open-post="${esc(p.id)}">♧ &nbsp; Смотреть комментарии${Array.isArray(p.comments) ? ` · ${p.comments.length}` : ''}</button>`;
-  return `<article class="post"><div class="post-head"><div class="avatar" style="background:${own ? '#e9c8ab' : '#dce8d7'}">${own ? avatar() : esc((p.name || '?')[0].toUpperCase())}</div><div><strong>${esc(p.name)}</strong><small>@${esc(p.username)} · ${own ? 'твой пост' : 'ответ нейросети'}</small></div><span class="dots">···</span></div><p class="post-text">${esc(p.text)}</p><div class="post-actions">${button}<div class="post-tag">${own ? 'ТВОЯ ИСТОРИЯ' : 'AI'}</div></div></article>`;
+  const button = detailed || p.isEvent ? '' : `<button type="button" class="post-comments-button" data-open-post="${esc(p.id)}">♧ &nbsp; Смотреть комментарии · ${Array.isArray(p.comments) && p.comments.length ? p.comments.length : `≈ ${Math.max(1,Math.min(30,Number(p.comment_count) || 5))}`}</button>`;
+  return `<article class="post ${p.isEvent ? 'event-post' : ''}">${p.isEvent ? '<div class="event-post-label">✦ СОБЫТИЕ</div>' : ''}<div class="post-head"><div class="avatar" style="background:${own ? '#e9c8ab' : '#dce8d7'}">${own ? avatar() : esc((p.name || '?')[0].toUpperCase())}</div><div><strong>${esc(p.name)}</strong><small>@${esc(p.username)} · ${own ? 'твой пост' : 'ответ нейросети'}</small></div><span class="dots">···</span></div><p class="post-text">${esc(p.text)}</p><div class="post-actions">${button}<div class="post-tag">${own ? 'ТВОЯ ИСТОРИЯ' : 'AI'}</div></div></article>`;
 }
 // Freeze legacy unlocks so previously available characters stay available, without
 // treating old tutorial objectives as new story goals.
@@ -143,13 +144,13 @@ function legacyStarterCount() {
 }
 function prepareWorld() {
   if (!Number.isInteger(state.legacyUnlockedCount)) state.legacyUnlockedCount = Math.min((state.characters || []).filter(c=>!c.createdByPlayer).length,legacyStarterCount());
-  for (const p of state.feed || []) if (!p.id) p.id = crypto.randomUUID();
+  for (const p of state.feed || []) { if (!p.id) p.id = crypto.randomUUID(); if (!p.isEvent && !Number.isFinite(p.comment_count)) p.comment_count = (p.comments || []).length || 5; }
 }
 function isUnlocked(c, index) { return !!c.createdByPlayer || (state.characters || []).slice(0,index + 1).filter(x=>!x.createdByPlayer).length <= (state.legacyUnlockedCount || 0); }
 function knownCharacters() { return (state.characters || []).filter(isUnlocked); }
 function completedGoals() { return (state.storyGoals || []).filter(g=>g.completed === true).length; }
-function availableCharacters() { return Math.max(0,Math.floor(completedGoals() / 5) - (state.characters || []).filter(c=>c.createdByPlayer).length); }
-function storyContext() { return {name:state.name, world:state.world, scenario:state.scenario, bio:state.bio || '', recent:(state.feed || []).slice(0,6).map(p=>({name:p.name,text:p.text})), characters:knownCharacters(), goals:[...(state.storyGoals || []).filter(g=>!g.completed).slice(0,10),...(state.storyGoals || []).filter(g=>g.completed).slice(-5)].map(g=>({id:g.id,title:g.title,description:g.description,completed:!!g.completed}))}; }
+function availableCharacters() { return Math.max(0,((state.characters || []).length === 0 ? 1 : 0) + Math.floor(completedGoals() / 5) - (state.characters || []).filter(c=>c.createdByPlayer && !c.starter).length); }
+function storyContext() { return {name:state.name, world:state.world, scenario:state.scenario, bio:state.bio || '', recent:(state.feed || []).slice(0,6).map(p=>({name:p.name,text:p.text})), characters:knownCharacters(), accounts:[...new Map((state.feed || []).filter(p=>!p.isUser && p.name && p.username).slice(0,40).map(p=>[p.username.toLowerCase(),{name:p.name,username:p.username}])).values()].slice(0,12), goals:[...(state.storyGoals || []).filter(g=>!g.completed).slice(0,10),...(state.storyGoals || []).filter(g=>g.completed).slice(-5)].map(g=>({id:g.id,title:g.title,description:g.description,completed:!!g.completed}))}; }
 function header(title, subtitle) { return `<div class="main-header"><div><div class="eyebrow">ТВОЙ МИР, ТВОИ ПРАВИЛА</div><h1>${title}</h1><p>${subtitle}</p></div><span class="date">✳ &nbsp; ИСТОРИЯ НАЧИНАЕТСЯ ЗДЕСЬ</span></div>`; }
 function renderGame() {
   if (!activeWorld) return;
@@ -163,12 +164,12 @@ function renderGame() {
     if (!p) html = '<div class="panel">Пост не найден. <button class="quiet-button" id="post-back">← В ленту</button></div>';
     else {
       const list = Array.isArray(p.comments) ? p.comments : [];
-      html = header('Публикация','История и обсуждение.') + `<button class="quiet-button post-back" id="post-back">← Назад в ленту</button>${post(p,true)}<section class="panel comments-page"><h3>Комментарии <span>${p.commentsLoaded || list.length ? list.length : ''}</span></h3>${list.length ? list.map(c=>`<div class="comment"><strong>${esc(c.name)} <small>@${esc(c.username)}</small></strong><p>${esc(c.text)}</p></div>`).join('') : `<p>${generating ? 'Создаём обсуждение…' : p.commentsLoaded ? 'Комментариев пока нет.' : 'Комментариев пока нет. Можно попросить нейросеть их написать.'}</p>`}${!p.commentsLoaded && !list.length && !generating ? '<button class="primary" id="load-comments">Создать комментарии ↗</button>' : ''}</section>`;
+      html = header('Публикация','История и обсуждение.') + `<button class="quiet-button post-back" id="post-back">← Назад в ленту</button>${post(p,true)}<section class="panel comments-page"><h3>Комментарии <span>${p.commentsLoaded || list.length ? list.length : Math.max(0,Math.min(30,Number(p.comment_count) || 0))}</span></h3>${list.length ? list.map(c=>`<div class="comment"><strong>${esc(c.name)} <small>@${esc(c.username)}</small></strong><p>${esc(c.text)}</p></div>`).join('') : `<p>${generating ? 'Создаём обсуждение…' : p.commentsLoaded ? 'Комментариев пока нет.' : 'Комментариев пока нет. Можно попросить нейросеть их написать.'}</p>`}${!p.commentsLoaded && !list.length && !generating ? '<button class="primary" id="load-comments">Создать комментарии ↗</button>' : ''}</section>`;
     }
   } else if (view === 'goals') {
     const tasks = state.storyGoals || [], done = completedGoals(), credits = availableCharacters(), count = (state.characters || []).length;
     const canGenerate = tasks.length === 0 || tasks.every(g=>g.completed);
-    html = header('Цели','История развивается через твои поступки.') + `<div class="progress-card"><div><div class="eyebrow">СЮЖЕТНЫЙ ПРОГРЕСС</div><h2>${done} выполнено</h2><p>За каждые 5 целей можно создать главного персонажа.</p></div><div class="progress-number">${done % 5}<small> / 5</small></div></div>${credits ? `<div class="reward-card"><strong>✦ Доступен новый персонаж</strong><p>Наград доступно: ${credits}. ${count >= 15 ? 'Достигнут предел — 15 персонажей.' : 'Опиши его характер и добавь в историю.'}</p><button class="primary" id="create-character" ${count >= 15 ? 'disabled' : ''}>Создать персонажа ↗</button></div>` : ''}${tasks.length ? `<div class="goal-list">${tasks.map(g=>`<div class="goal-item story-goal"><div class="goal-check ${g.completed ? 'done' : ''}">${g.completed ? '✓' : '✧'}</div><div><strong>${esc(g.title)}</strong><p>${esc(g.description)}</p>${g.reason ? `<p class="goal-reason">${esc(g.reason)}</p>` : ''}${!g.completed ? `<button class="quiet-button goal-check-button" data-check-goal="${esc(g.id)}" ${generating ? 'disabled' : ''}>Проверить выполнение ↗</button>` : ''}</div><span>${g.completed ? 'ВЫПОЛНЕНО' : 'В ПРОЦЕССЕ'}</span></div>`).join('')}</div>` : '<div class="panel"><h3>Твоя история ждёт целей ✦</h3><p>Нейросеть придумает задания по сценарию и событиям твоего мира.</p></div>'}${canGenerate ? `<button class="primary goal-generate" id="generate-goals" ${generating ? 'disabled' : ''}>${tasks.length ? 'Новые сюжетные цели' : 'Придумать сюжетные цели'} ↗</button>` : `<button class="quiet-button goal-generate" id="replace-goals" ${generating ? 'disabled' : ''}>Заменить невыполненные цели ↻</button>`}<p class="notice">Цели проверяются нейросетью по действиям и недавним событиям. При необходимости опиши, что ты сделал. Нейросеть может ошибаться.</p>`;
+    html = header('Цели','История развивается через твои поступки.') + `<div class="progress-card"><div><div class="eyebrow">СЮЖЕТНЫЙ ПРОГРЕСС</div><h2>${done} выполнено</h2><p>За каждые 5 целей можно создать главного персонажа.</p></div><div class="progress-number">${done % 5}<small> / 5</small></div></div>${credits ? `<div class="reward-card"><strong>✦ ${(state.characters || []).length === 0 ? 'Создай первого персонажа' : 'Доступен новый персонаж'}</strong><p>Наград доступно: ${credits}. ${count >= 15 ? 'Достигнут предел — 15 персонажей.' : 'Опиши его характер и добавь в историю.'}</p><button class="primary" id="create-character" ${count >= 15 ? 'disabled' : ''}>Создать персонажа ↗</button></div>` : ''}${tasks.length ? `<div class="goal-list">${tasks.map(g=>`<div class="goal-item story-goal"><div class="goal-check ${g.completed ? 'done' : ''}">${g.completed ? '✓' : '✧'}</div><div><strong>${esc(g.title)}</strong><p>${esc(g.description)}</p>${g.reason ? `<p class="goal-reason">${esc(g.reason)}</p>` : ''}${!g.completed ? `<button class="quiet-button goal-check-button" data-check-goal="${esc(g.id)}" ${generating ? 'disabled' : ''}>Проверить выполнение ↗</button>` : ''}</div><span>${g.completed ? 'ВЫПОЛНЕНО' : 'В ПРОЦЕССЕ'}</span></div>`).join('')}</div>` : '<div class="panel"><h3>Твоя история ждёт целей ✦</h3><p>Нейросеть придумает задания по сценарию и событиям твоего мира.</p></div>'}${canGenerate ? `<button class="primary goal-generate" id="generate-goals" ${generating ? 'disabled' : ''}>${tasks.length ? 'Новые сюжетные цели' : 'Придумать сюжетные цели'} ↗</button>` : `<button class="quiet-button goal-generate" id="replace-goals" ${generating ? 'disabled' : ''}>Заменить невыполненные цели ↻</button>`}<p class="notice">Цели проверяются нейросетью по действиям и недавним событиям. При необходимости опиши, что ты сделал. Нейросеть может ошибаться.</p>`;
   } else if (view === 'event') {
     const event = state.currentEvent;
     html = header('Событие','История ждёт твоего решения.') + (event ? `<section class="event-hero"><div class="eyebrow">✦ &nbsp; СОБЫТИЕ</div><h2>${esc(event.title)}</h2><p>${esc(event.description)}</p><span>ТВОЙ ХОД &nbsp; ↗</span></section><div class="panel event-panel"><h3>Твоё решение</h3><p>Опиши, как поступит твой персонаж. Мир обсудит твой выбор в ленте.</p><textarea id="event-answer" maxlength="2000" placeholder="Я решаю...">${esc(state.eventDraft || '')}</textarea><button class="primary" id="save-event" ${generating ? 'disabled' : ''}>Ответить на событие ↗</button></div>` : `<div class="panel"><h3>Что произойдёт дальше? ✧</h3><p>Нейросеть предложит событие с учётом сценария и последних постов.</p><button class="primary" id="new-event" ${generating ? 'disabled' : ''}>Придумать событие ↗</button></div>`);
@@ -181,12 +182,13 @@ function renderGame() {
       html = header('Сообщения','Знакомься с персонажами своей истории.') + (chars.length ? `<div class="character-list">${chars.map((c,i)=>`<button class="character-row" data-character="${i}" ${!isUnlocked(c,i) ? 'disabled' : ''}><div class="avatar">${esc((c.name || '?')[0])}</div><div><strong>${!isUnlocked(c,i) ? 'Закрытый персонаж' : esc(c.name)}</strong><p>${!isUnlocked(c,i) ? 'Персонаж из прежней версии пока закрыт' : esc(c.description)}</p></div><span>${!isUnlocked(c,i) ? '🔒' : `${state.unread?.[c.id] ? '● ' : ''}${Math.max(-100,Math.min(100,Number(c.relationship)||0))} ↗`}</span></button>`).join('')}</div><p class="notice">За каждые пять сюжетных целей можно создать нового главного персонажа. Отношения меняются в переписке.</p>` : '<div class="panel"><h3>Пока здесь тихо ✉</h3><p>Выполни пять сюжетных целей, чтобы создать первого главного персонажа.</p></div>');
     }
   }
-  else html = header('Профиль','Персонаж, с которого всё началось.') + `<div class="panel"><div class="avatar profile-avatar">${avatar()}</div><h3>${esc(state.name)}</h3><div class="status">@${esc(state.username)}</div><p class="profile-bio">${esc(state.profileBio || 'Здесь будет описание твоего профиля.')}</p><div class="profile-detail"><strong>О ПЕРСОНАЖЕ</strong><p class="profile-bio">${esc(state.bio || 'История персонажа ещё не написана.')}</p></div><button class="primary" id="open-setup">Изменить профиль и мир ↗</button><button class="reset profile-reset" id="profile-worlds">← &nbsp; Мои миры</button></div>`;
-  $('#main').innerHTML = `<div class="sync-line ${saveFailed ? 'sync-error' : ''}" id="sync-status" role="status">${esc(syncNotice)}</div><button class="retry-save" id="retry-save" ${saveFailed ? '' : 'hidden'}>Повторить сохранение ↻</button>` + (view !== 'feed' && notice ? `<p class="notice" role="status">${esc(notice)}</p>` : '') + html;
+  else html = header('Профиль','Персонаж, с которого всё началось.') + `<div class="panel"><div class="avatar profile-avatar">${avatar()}</div><h3>${esc(state.name)}</h3><div class="status">@${esc(state.username)}</div><div class="follower-count"><strong>${Number(state.followers)||0}</strong> подписчиков</div><p class="profile-bio">${esc(state.profileBio || 'Здесь будет описание твоего профиля.')}</p><div class="profile-detail"><strong>ОТНОШЕНИЯ</strong>${knownCharacters().length ? knownCharacters().map(c=>`<p>${esc(c.name)} · @${esc(c.username)} <b>${Math.max(-100,Math.min(100,Number(c.relationship)||0))}</b></p>`).join('') : '<p>Пока нет знакомых персонажей.</p>'}</div><div class="profile-detail"><strong>О ПЕРСОНАЖЕ</strong><p class="profile-bio">${esc(state.bio || 'История персонажа ещё не написана.')}</p></div><button class="primary" id="open-setup">Изменить профиль и мир ↗</button><button class="reset profile-reset" id="profile-worlds">← &nbsp; Мои миры</button></div>`;
+  $('#main').innerHTML = `<div class="sync-line ${saveFailed ? 'sync-error' : ''}" id="sync-status" role="status">${esc(syncNotice)}</div><button class="retry-save" id="retry-save" ${saveFailed ? '' : 'hidden'}>Повторить сохранение ↻</button>` + (followerNotice ? `<div class="follower-notice" role="status">✦ ${esc(followerNotice)} <button id="dismiss-followers" aria-label="Закрыть">×</button></div>` : '') + (view !== 'feed' && notice ? `<p class="notice" role="status">${esc(notice)}</p>` : '') + html;
+  $('#dismiss-followers')?.addEventListener('click', () => { followerNotice = ''; renderGame(); });
   $('#retry-save')?.addEventListener('click', () => queueSave());
   $('#open-setup')?.addEventListener('click', () => openSetup(false));
   $('#profile-worlds')?.addEventListener('click', backToWorlds);
-  $('#publish')?.addEventListener('click', async () => { const text = $('#post-input').value.trim(); if (!text) return $('#post-input').focus(); if (state.pendingReaction) { notice = 'Сначала повтори предыдущий запрос или оставь его без ответа.'; renderGame(); return; } const pending = {id:crypto.randomUUID(),mode:'post',...storyContext(),text}; state.feed = [{id:crypto.randomUUID(),name:state.name,username:state.username,text,isUser:true}, ...(state.feed || [])]; state.pendingReaction = pending; notice = ''; renderGame(); if (await queueSave()) generateReaction(pending); else { notice = 'Пост ещё не сохранён. Повтори запрос после восстановления связи.'; renderGame(); } });
+  $('#publish')?.addEventListener('click', async () => { const text = $('#post-input').value.trim(); if (!text) return $('#post-input').focus(); if (state.pendingReaction) { notice = 'Сначала повтори предыдущий запрос или оставь его без ответа.'; renderGame(); return; } const pending = {id:crypto.randomUUID(),mode:'post',...storyContext(),text}; state.feed = [{id:crypto.randomUUID(),name:state.name,username:state.username,text,isUser:true,comment_count:5 + Math.floor(Math.random()*8)}, ...(state.feed || [])]; state.pendingReaction = pending; const gained = 1 + Math.floor(Math.random()*5); state.followers = (Number(state.followers)||0) + gained; notice = `+${gained} подписчиков ✦`; followerNotice = `+${gained} подписчиков`; renderGame(); if (await queueSave()) generateReaction(pending); else { notice = 'Пост ещё не сохранён. Повтори запрос после восстановления связи.'; renderGame(); } });
   $('#retry-reaction')?.addEventListener('click', async () => { if (await flushWorld()) generateReaction(state.pendingReaction); });
   $('#dismiss-reaction')?.addEventListener('click', () => { delete state.pendingReaction; notice = ''; queueSave(); renderGame(); });
   document.querySelectorAll('[data-open-post]').forEach(button => button.addEventListener('click', () => { const p = (state.feed || []).find(x=>x.id === button.dataset.openPost); if (!p) return; selectedPostId = p.id; view = 'post'; notice = ''; renderGame(); if (!p.commentsLoaded && !(p.comments || []).length) generateComments(p.id); }));
@@ -204,7 +206,7 @@ function renderGame() {
     const event = state.currentEvent; state.eventAnswer = text; delete state.currentEvent;
     const action = `Событие «${event.title}»: ${event.description} Мой выбор: ${text}`.slice(0,2000);
     const pending = {id:crypto.randomUUID(),mode:'post',...storyContext(),text:action};
-    state.feed = [{id:crypto.randomUUID(),name:state.name,username:state.username,text:action,isUser:true}, ...(state.feed || [])]; state.pendingReaction = pending; view = 'feed'; notice = ''; renderGame();
+    state.feed = [{id:crypto.randomUUID(),name:state.name,username:state.username,text:action,isUser:true,isEvent:true}, ...(state.feed || [])]; state.pendingReaction = pending; const gained = 1 + Math.floor(Math.random()*5); state.followers = (Number(state.followers)||0) + gained; view = 'feed'; notice = `+${gained} подписчиков ✦`; followerNotice = `+${gained} подписчиков`; renderGame();
     if (await queueSave()) generateReaction(pending); else { notice = 'Ответ ещё не сохранён. Попробуй снова после восстановления связи.'; renderGame(); }
   });
   document.querySelectorAll('[data-character]').forEach(button => button.addEventListener('click', () => { selectedCharacter = Number(button.dataset.character); const c = (state.characters || [])[selectedCharacter]; if (c && state.unread?.[c.id]) { delete state.unread[c.id]; queueSave(); } notice = ''; renderGame(); }));
@@ -223,12 +225,12 @@ function applyGoalUpdates(updates) {
 async function generateComments(postId) {
   if (generating || !activeWorld) return;
   const worldId = activeWorld.id, item = (state.feed || []).find(p=>p.id === postId);
-  if (!item || item.commentsLoaded || (Array.isArray(item.comments) && item.comments.length)) return;
+  if (!item || item.isEvent || item.commentsLoaded || (Array.isArray(item.comments) && item.comments.length)) return;
   generating = true; notice = 'Нейросеть придумывает комментарии…'; renderGame();
   try {
     // Persist the stable ID before generating, including IDs assigned to older posts.
     if (!await queueSave()) throw new Error('Не удалось сохранить пост. Повтори сохранение и попробуй ещё раз.');
-    const data = await api('/functions/v1/generate-feed',{method:'POST',body:JSON.stringify({mode:'comments',...storyContext(),text:`Пост @${item.username} (${item.name}): ${item.text}`.slice(0,2000)})});
+    const data = await api('/functions/v1/generate-feed',{method:'POST',body:JSON.stringify({mode:'comments',...storyContext(),text:`Пост @${item.username} (${item.name}): ${item.text}`.slice(0,2000),comment_count:Math.max(1,Math.min(30,Number(item.comment_count) || 5))})});
     if (!Array.isArray(data.comments) || !data.comments.length) throw new Error('Не удалось создать комментарии. Убедись, что функция Supabase обновлена.');
     if (activeWorld?.id === worldId) { item.comments = data.comments; item.commentsLoaded = true; notice = ''; if (!await queueSave()) notice = 'Комментарии получены, но пока не сохранены в облаке.'; }
   } catch(error) { notice = error.message || 'Не удалось создать комментарии.'; }
@@ -240,7 +242,7 @@ async function generateGoals(replace = false) {
   try {
     if (!await flushWorld()) throw new Error('Сначала сохрани изменения мира.');
     const data = await api('/functions/v1/generate-feed',{method:'POST',body:JSON.stringify({mode:'goals',...storyContext()})});
-    if (!Array.isArray(data.goals) || !data.goals.length) throw new Error('Не удалось создать цели. Убедись, что функция Supabase обновлена.');
+    if (!Array.isArray(data.goals) || !data.goals.length) throw new Error('Не удалось создать цели. Проверь, что ты обновил функцию generate-feed в Supabase после принятия PR №10.');
     if (activeWorld?.id === worldId) { state.storyGoals ||= []; if (replace) state.storyGoals = state.storyGoals.filter(g=>g.completed); state.storyGoals.push(...data.goals.slice(0,5).map(g=>({id:crypto.randomUUID(),title:g.title,description:g.description,completed:false}))); notice = 'Новые сюжетные цели готовы.'; if (!await queueSave()) notice = 'Цели созданы, но ещё не сохранены в облаке.'; }
   } catch(error) { notice = error.message || 'Не удалось создать цели.'; }
   finally { generating = false; renderGame(); }
@@ -270,7 +272,7 @@ $('#character-form').onsubmit = async e => {
   if (!name || !username || !description || !personality) { message.textContent = 'Заполни все поля.'; return; }
   if ((state.characters || []).some(c=>String(c.username).toLowerCase() === username.toLowerCase())) { message.textContent = 'Этот юзернейм уже занят персонажем в мире.'; return; }
   busy = true; const button = form.querySelector('[type=submit]'); button.disabled = true;
-  try { state.characters ||= []; state.characters.push({id:crypto.randomUUID(),name,username,description,personality,relationship:0,createdByPlayer:true}); notice = 'Персонаж добавлен! Найди его в сообщениях.'; $('#character-dialog').close(); if (!await queueSave()) notice = 'Персонаж создан, но ещё не сохранён в облаке.'; renderGame(); }
+  try { state.characters ||= []; state.characters.push({id:crypto.randomUUID(),name,username,description,personality,relationship:0,createdByPlayer:true,starter:(state.characters || []).length === 0}); notice = 'Персонаж добавлен! Найди его в сообщениях.'; $('#character-dialog').close(); if (!await queueSave()) notice = 'Персонаж создан, но ещё не сохранён в облаке.'; renderGame(); }
   finally { busy = false; button.disabled = false; }
 };
 async function generateReaction(pending) {
@@ -297,7 +299,7 @@ async function runStory(mode) {
     if (activeWorld?.id !== id) return;
     if (mode === 'start') {
       if (!Array.isArray(data.posts)) throw new Error('Ответ нейросети не подходит для создания мира. Проверь, что функция обновлена.');
-      state.feed = [...data.posts.map(p=>({...p,id:crypto.randomUUID()})), ...(state.feed || [])]; notice = 'Мир ожил! Сюжетные цели можно создать в разделе «Цели».';
+      state.feed = [...data.posts.map(p=>({...p,id:crypto.randomUUID()})), ...(state.feed || [])]; if (!(state.characters || []).length && Array.isArray(data.characters) && data.characters[0]) state.characters = [{...data.characters[0],id:crypto.randomUUID(),relationship:0,createdByPlayer:true,starter:true}]; notice = 'Мир ожил! Сюжетные цели можно создать в разделе «Цели».';
     } else { if (!data.event?.title || !data.event?.description) throw new Error('Не удалось составить событие. Проверь, что функция обновлена.'); state.currentEvent = data.event; notice = 'Новое событие готово.'; }
     if (!await queueSave()) notice = 'Ответ получен, но изменения ещё не сохранены в облаке. Проверь состояние сохранения.';
   } catch (error) { notice = error.message || 'Не удалось связаться с нейросетью.'; }

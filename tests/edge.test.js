@@ -52,3 +52,9 @@ test('only known characters can affect relationships or write first', async () =
 test('scenario mode requires a valid scenario response',async()=>{
   providerOutput={title:'Новый мир',scenario:'Сценарий'};const data=await (await invoke({...base,mode:'scenario'})).json();assert.equal(data.title,'Новый мир');
 });
+test('requested comments and initial character are supported',async()=>{
+  providerOutput={posts:[{name:'News',username:'news',text:'News',comment_count:20}],characters:[{name:'Ada',username:'ada',description:'Friend',personality:'brave'}]};
+  const start=await (await invoke({...base,mode:'start'})).json();assert.equal(start.posts[0].comment_count,20);assert.equal(start.characters.length,1);
+  providerOutput={comments:Array.from({length:20},(_,i)=>({name:`N${i}`,username:`n${i}`,text:'@other спор'}))};
+  const data=await (await invoke({...base,mode:'comments',text:'News',comment_count:20})).json();assert.equal(data.comments.length,20);
+});
