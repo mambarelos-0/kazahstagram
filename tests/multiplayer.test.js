@@ -54,3 +54,18 @@ test('anonymous role cannot execute privileged operations and migration is repea
   await db.exec('set role authenticated');await who(db,'');assert.match((await call(db,'kazahstagram_list_shared_worlds')).error,/вход/);
  }finally{await db.close();}
 });
+
+test('shared feed is member-only, identifies authors and safely deduplicates retries',async()=>{
+ const db=await database();try{
+  await db.exec('reset role');await db.exec(fs.readFileSync('supabase/migrations/20261210000000_shared_feed.sql','utf8'));await db.exec('set role authenticated');
+  await who(db,ids[0]);const world=await create(db);const token='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const one=await call(db,'kazahstagram_shared_publish',[world.id,token,'Привет!']);assert.ok(one.id);
+  assert.equal((await call(db,'kazahstagram_shared_publish',[world.id,token,'Привет!'])).id,one.id);
+  assert.match((await call(db,'kazahstagram_shared_publish',[world.id,token,'другое'])).error,/уже использован/);
+  await who(db,ids[1]);assert.match((await call(db,'kazahstagram_shared_feed',[world.id])).error,/недоступен/);
+  assert.match((await call(db,'kazahstagram_shared_publish',[world.id,token,'чужой'])).error,/недоступен/);
+  await join(db);const feed=await call(db,'kazahstagram_shared_feed',[world.id]);assert.equal(feed.length,1);assert.equal(feed[0].username,'aliya');assert.equal(feed[0].is_mine,false);
+  await assert.rejects(db.query('select * from public.kazahstagram_shared_posts'),/permission denied/);
+  await call(db,'kazahstagram_shared_publish',[world.id,token,'Ответ']);const updated=await call(db,'kazahstagram_shared_feed',[world.id]);assert.equal(updated.length,2);assert.ok(updated.find(p=>p.text==='Ответ').is_mine);
+ }finally{await db.close();}
+});
