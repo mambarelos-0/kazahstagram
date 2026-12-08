@@ -160,6 +160,7 @@ function renderLanding() {
 }
 function openLogin() { $('#login-error').textContent = ''; $('#login-form').reset(); $('#login').showModal(); }
 async function loadWorlds() {
+  sharedCurrent = null;
   showScreen('worlds'); $('#worlds-screen').innerHTML = '<div class="screen-loading">Загружаем твои миры…</div>';
   try { worlds = await api('/rest/v1/kazahstagram_worlds?select=id,title,data,updated_at&order=updated_at.desc'); renderWorlds(); }
   catch (error) { $('#worlds-screen').innerHTML = `<div class="worlds-heading"><div><div class="eyebrow">ТВОИ ИСТОРИИ</div><h1>Мои миры</h1></div><button class="quiet-button" id="worlds-logout">Выйти</button></div><div class="error-panel"><strong>Не получилось загрузить миры</strong><p>${esc(error.message)}</p><button class="primary" id="reload-worlds">Попробовать снова ↗</button></div>`; $('#reload-worlds').onclick = loadWorlds; $('#worlds-logout').onclick = logout; }
@@ -195,18 +196,90 @@ function renderWorlds() {
   showScreen('worlds');
   let legacy = null; try { legacy = JSON.parse(localStorage.getItem(LEGACY_KEY) || 'null'); } catch {}
   const cards = worlds.map(w => `<button class="world-tile" data-world-id="${esc(w.id)}"><div class="world-tile-art"><span>✳</span><small>ТВОЯ ИСТОРИЯ</small></div><div class="world-tile-body"><span class="world-status">● &nbsp; ПРОДОЛЖИТЬ ИСТОРИЮ</span><h3>${esc(w.title)}</h3><p>${esc(w.data?.name || 'Твой персонаж')} · @${esc(w.data?.username || 'player')}</p><span class="world-arrow">↗</span></div></button>`).join('');
-  $('#worlds-screen').innerHTML = `<div class="worlds-heading"><div><div class="eyebrow">✦ &nbsp; С РАДОСТЬЮ ЖДАЛИ ТЕБЯ</div><h1>Твои миры<span class="brand-dot">.</span></h1><p>Каждая история ждёт своего продолжения.</p></div><button class="quiet-button" id="worlds-logout">Выйти из аккаунта ↗</button></div><div class="worlds-subheading"><div><strong>Мои истории</strong><span>${worlds.length} ${worlds.length === 1 ? 'мир' : 'миров'}</span></div><button class="primary" id="new-world">＋ &nbsp; Новый мир</button></div>${legacy?.name ? '<div class="legacy-card"><div><strong>Нашли твою прежнюю историю ✨</strong><p>Перенеси персонажа и мир в аккаунт. Старые посты очищены.</p></div><button class="quiet-button" id="import-world">Перенести ↗</button></div>' : ''}<div class="world-grid">${cards}<button class="world-tile new-world-tile" id="new-world-card"><span>＋</span><strong>Создать новый мир</strong><small>Твоя следующая история</small></button></div>${worlds.length ? '' : '<p class="empty-worlds">Здесь появятся созданные тобой миры. Начни с первого ✨</p>'}<div class="world-restore"><button class="quiet-button" id="restore-backup">Восстановить из файла ↥</button><input id="backup-file" type="file" accept=".json,application/json" hidden></div><p class="worlds-footer">✳ &nbsp; KAZAHSTAGRAM &nbsp; · &nbsp; СОЗДАНО ДЛЯ ТВОИХ ИСТОРИЙ</p>`;
+  $('#worlds-screen').innerHTML = `<div class="worlds-heading"><div><div class="eyebrow">✦ &nbsp; С РАДОСТЬЮ ЖДАЛИ ТЕБЯ</div><h1>Твои миры<span class="brand-dot">.</span></h1><p>Каждая история ждёт своего продолжения.</p></div><button class="quiet-button" id="worlds-logout">Выйти из аккаунта ↗</button></div><div class="worlds-subheading"><div><strong>Мои истории</strong><span>${worlds.length} ${worlds.length === 1 ? 'мир' : 'миров'}</span></div><button class="primary" id="new-world">＋ &nbsp; Новый мир</button></div>${legacy?.name ? '<div class="legacy-card"><div><strong>Нашли твою прежнюю историю ✨</strong><p>Перенеси персонажа и мир в аккаунт. Старые посты очищены.</p></div><button class="quiet-button" id="import-world">Перенести ↗</button></div>' : ''}<div class="world-grid">${cards}<button class="world-tile new-world-tile" id="new-world-card"><span>＋</span><strong>Создать новый мир</strong><small>Твоя следующая история</small></button></div>${worlds.length ? '' : '<p class="empty-worlds">Здесь появятся созданные тобой миры. Начни с первого ✨</p>'}<section id="shared-worlds" class="shared-worlds"><p class="status">Загружаем общие миры…</p></section><div class="world-restore"><button class="quiet-button" id="restore-backup">Восстановить из файла ↥</button><input id="backup-file" type="file" accept=".json,application/json" hidden></div><p class="worlds-footer">✳ &nbsp; KAZAHSTAGRAM &nbsp; · &nbsp; СОЗДАНО ДЛЯ ТВОИХ ИСТОРИЙ</p>`;
+  loadSharedWorlds($('#shared-worlds'));
   $('#restore-backup').onclick = () => $('#backup-file').click(); $('#backup-file').onchange = event => restoreBackup(event.currentTarget);
   $('#worlds-logout').onclick = logout; $('#new-world').onclick = () => openSetup(true); $('#new-world-card').onclick = () => openSetup(true);
   $('#import-world')?.addEventListener('click', async () => { if (busy) return; busy = true; const button = $('#import-world'); button.disabled = true; try { const data = {...legacy}; delete data.posts; delete data.feed; delete data.pendingReaction; await createWorld(data); localStorage.removeItem(LEGACY_KEY); } catch(e) { alert(e.message); button.disabled = false; } finally { busy = false; } });
   document.querySelectorAll('[data-world-id]').forEach(btn => btn.addEventListener('click', () => { const found = worlds.find(w => w.id === btn.dataset.worldId); if (!found) return; activeWorld = found; forwardDraft = null; saveFailed = false; syncNotice = 'Мир сохранён'; const recovered = recoverWorld(found); if (!recovered) { activeWorld = null; return; } state = recovered; prepareWorld(); scheduleDelivery(); startHeroTimer(); feedMode='all'; profileTab='posts'; searchQuery=''; view = 'feed'; notice = ''; selectedCharacter = null; renderGame(); }));
+}
+// Multiplayer is intentionally separate from the single-player save pipeline.
+let sharedCurrent = null, sharedFeedRequest = 0;
+async function sharedRpc(name, payload = {}) {
+  const result = await api('/rest/v1/rpc/' + name, {method:'POST',body:JSON.stringify(payload)});
+  if (result?.error) throw new Error(result.error);
+  return result;
+}
+async function loadSharedWorlds(container) {
+  try {
+    const list = await sharedRpc('kazahstagram_list_shared_worlds');
+    if (!container.isConnected) return;
+    if (!Array.isArray(list)) throw new Error('Не удалось загрузить общие миры.');
+    container.innerHTML = `<div class="worlds-subheading"><div><strong>Общие миры</strong><span>${list.length}</span></div><div class="shared-actions"><button class="quiet-button" id="shared-join">Ввести код ↗</button><button class="primary" id="shared-create">＋ Общий мир</button></div></div><p class="shared-hint">Первые шаги мультиплеера: общая лента уже доступна, события, нейросеть и чаты появятся позже.</p><div class="world-grid">${list.map(w=>`<button class="world-tile" data-shared-id="${esc(w.id)}"><div class="world-tile-art"><span>✳</span><small>ОБЩАЯ ИСТОРИЯ</small></div><div class="world-tile-body"><span class="world-status">${Number(w.players)} / ${Number(w.max_players)} ИГРОКОВ</span><h3>${esc(w.title)}</h3><p>${esc(w.character?.name)} · @${esc(w.character?.username)}</p><span class="world-arrow">↗</span></div></button>`).join('')}</div>`;
+    container.querySelector('#shared-create').onclick=()=>renderSharedForm('create');
+    container.querySelector('#shared-join').onclick=()=>renderSharedForm('join');
+    container.querySelectorAll('[data-shared-id]').forEach(button=>button.onclick=()=>{ const world=list.find(w=>w.id===button.dataset.sharedId); if(world) openSharedWorld(world); });
+  } catch(error) {
+    if (container.isConnected) container.innerHTML = `<div class="worlds-subheading"><div><strong>Общие миры</strong></div></div><p class="status">Общие миры пока недоступны. Проверь настройки Supabase и обнови страницу. ${esc(error.message)}</p>`;
+  }
+}
+function renderSharedForm(mode) {
+  sharedCurrent=null;
+  const create=mode==='create', screen=$('#worlds-screen');
+  screen.innerHTML=`<div class="worlds-heading"><div><div class="eyebrow">✦ &nbsp; ОБЩАЯ ИСТОРИЯ</div><h1>${create?'Создать общий мир':'Войти по коду'}<span class="brand-dot">.</span></h1><p>${create?'Сценарий выбирает создатель мира.':'Сначала придумай своего персонажа.'}</p></div><button class="quiet-button" id="shared-back">← Мои миры</button></div><form class="panel shared-form" id="shared-form"><div class="form-grid">${create?`<label>Название мира<input name="title" maxlength="60" required></label><label>Всего игроков<select name="capacity"><option value="2">2 игрока</option><option value="3">3 игрока</option></select></label><label class="wide">Описание мира<textarea name="scenario" maxlength="2000" required></textarea></label><label class="wide">Код для друзей <span class="optional">необязательно — оставь пустым для случайного кода</span><input name="code" maxlength="32" autocomplete="off" placeholder="6–32 латинские буквы, цифры, _ или -"></label>`:`<label class="wide">Код приглашения<input name="code" maxlength="32" required autocomplete="off"></label>`}<label>Имя персонажа<input name="name" maxlength="60" required></label><label>Юзернейм<input name="username" maxlength="40" required></label><label class="wide">О персонаже<textarea name="description" maxlength="1000" placeholder="Кто он, чем занимается, какой у него характер?"></textarea></label></div>${create?'<button type="button" class="quiet-button" id="shared-suggest">✧ Предложить мир по персонажу</button>':''}<p id="shared-form-status" class="form-hint" role="status"></p><button class="primary" type="submit">${create?'Создать мир':'Войти в мир'} ↗</button><p class="shared-hint">Пока доступны только общие текстовые посты. Личные события, AI и чаты ещё в разработке.</p></form>`;
+  $('#shared-back').onclick=loadWorlds;
+  const form=$('#shared-form'), status=$('#shared-form-status');
+  if(create) $('#shared-suggest').onclick=async()=>{
+    const name=form.elements.name.value.trim(); if(!name){status.textContent='Сначала укажи имя и опиши персонажа.';return;}
+    if ((form.elements.title.value || form.elements.scenario.value) && !confirm('Заменить название и описание предложением нейросети?')) return;
+    const oldTitle=form.elements.title.value, oldScenario=form.elements.scenario.value, button=$('#shared-suggest');button.disabled=true;status.textContent='Придумываем мир…';
+    try{const result=await api('/functions/v1/generate-feed',{method:'POST',body:JSON.stringify({mode:'scenario',name,username:form.elements.username.value.trim(),bio:form.elements.description.value.trim(),world:oldTitle.trim() || 'Новый мир',scenario:oldScenario.trim() || 'Новый вымышленный мир'})});
+      if(!result.title || !result.scenario) throw new Error('Не удалось придумать мир.');
+      if(form.elements.title.value!==oldTitle || form.elements.scenario.value!==oldScenario){status.textContent='Поля изменились, поэтому предложение не заменило их.';return;}
+      form.elements.title.value=result.title;form.elements.scenario.value=result.scenario;status.textContent='Готово! Можешь изменить предложение.';
+    }catch(e){status.textContent=e.message;}finally{button.disabled=false;}
+  };
+  form.onsubmit=async event=>{
+    event.preventDefault();if(busy)return;busy=true;const button=form.querySelector('[type=submit]');button.disabled=true;status.textContent='Сохраняем…';
+    const payload={p_code:form.elements.code.value.trim(),p_name:form.elements.name.value.trim(),p_username:form.elements.username.value.trim().replace(/^@+/,''),p_description:form.elements.description.value.trim()};
+    if(create) Object.assign(payload,{p_title:form.elements.title.value.trim(),p_scenario:form.elements.scenario.value.trim(),p_max_players:Number(form.elements.capacity.value)});
+    try{await sharedRpc(create?'kazahstagram_create_shared_world':'kazahstagram_join_shared_world',payload);if(form.isConnected)await loadWorlds();}
+    catch(e){status.textContent=e.message+' Если соединение оборвалось, проверь список миров перед повтором.';}
+    finally{busy=false;button.disabled=false;}
+  };
+}
+function sharedPendingKey(id){return `kazahstagram-shared-pending:${session?.user?.id}:${id}`;}
+function getSharedPending(id){try{return JSON.parse(sessionStorage.getItem(sharedPendingKey(id)) || 'null');}catch{return null;}}
+function openSharedWorld(world){
+  sharedCurrent=world.id;const screen=$('#worlds-screen');const pending=getSharedPending(world.id);
+  screen.innerHTML=`<div class="worlds-heading"><div><div class="eyebrow">✦ &nbsp; ОБЩАЯ ИСТОРИЯ · ${Number(world.players)} / ${Number(world.max_players)} ИГРОКОВ</div><h1>${esc(world.title)}<span class="brand-dot">.</span></h1><p>${esc(world.scenario)}</p></div><button class="quiet-button" id="shared-back">← Мои миры</button></div>${world.is_owner?`<div class="panel shared-code"><strong>Код для друзей</strong><p>${esc(world.code)}</p><small>Поделись кодом только с теми, кого хочешь пригласить.</small></div>`:''}<div class="panel shared-composer"><div class="eyebrow">ОБЩАЯ ЛЕНТА</div><form id="shared-post-form"><label for="shared-post-text">Что происходит в твоей истории?</label><textarea id="shared-post-text" maxlength="2000" required placeholder="Напиши пост…">${esc(pending?.text || '')}</textarea><p id="shared-post-status" class="form-hint" role="status">${pending?'Предыдущая отправка не подтверждена. Повтори её, чтобы не создать дубликат.':''}</p><div class="shared-actions"><button class="primary" type="submit">${pending?'Повторить отправку':'Опубликовать'} ↗</button><button type="button" class="quiet-button" id="shared-discard" ${pending?'':'hidden'}>Отменить повтор</button></div></form></div><div class="shared-feed-heading"><h2>Лента</h2><button class="quiet-button" id="shared-refresh">Обновить ↻</button></div><p class="shared-hint">Новые посты появятся после обновления ленты. Пока доступны только посты игроков; AI, лайки, комментарии, события и чаты ещё не подключены.</p><div id="shared-feed" aria-live="polite">Загружаем ленту…</div>`;
+  $('#shared-back').onclick=loadWorlds;$('#shared-refresh').onclick=()=>refreshSharedFeed(world.id);
+  if(pending) $('#shared-post-text').readOnly=true;
+  $('#shared-discard').onclick=()=>{if(confirm('Пост мог уже сохраниться. Отменить повтор и проверить ленту?')){sessionStorage.removeItem(sharedPendingKey(world.id));openSharedWorld(world);}};
+  $('#shared-post-form').onsubmit=async event=>{
+    event.preventDefault();if(busy)return;const field=$('#shared-post-text'), status=$('#shared-post-status');const old=getSharedPending(world.id);const text=old?.text || field.value.trim();if(!text)return;
+    const item=old || {id:crypto.randomUUID(),text};
+    try{sessionStorage.setItem(sharedPendingKey(world.id),JSON.stringify(item));}catch{status.textContent='Не удалось сохранить черновик для безопасного повтора. Публикация отменена.';return;}
+    busy=true;const submit=event.currentTarget.querySelector('[type=submit]');submit.disabled=true;field.readOnly=true;status.textContent='Отправляем…';
+    try{await sharedRpc('kazahstagram_shared_publish',{p_world_id:world.id,p_client_id:item.id,p_text:item.text});sessionStorage.removeItem(sharedPendingKey(world.id));if(sharedCurrent===world.id){field.value='';field.readOnly=false;submit.textContent='Опубликовать ↗';$('#shared-discard').hidden=true;status.textContent='Пост опубликован.';await refreshSharedFeed(world.id);}}
+    catch(e){if(sharedCurrent===world.id){status.textContent=e.message+' Отправка не подтверждена: повтори её тем же текстом.';submit.textContent='Повторить отправку ↗';$('#shared-discard').hidden=false;}}
+    finally{busy=false;submit.disabled=false;}
+  };
+  refreshSharedFeed(world.id);
+}
+async function refreshSharedFeed(id){
+  const request=++sharedFeedRequest;
+  try{const posts=await sharedRpc('kazahstagram_shared_feed',{p_world_id:id});if(request!==sharedFeedRequest || sharedCurrent!==id || !$('#shared-feed'))return;
+    if(!Array.isArray(posts))throw new Error('Не удалось загрузить ленту.');
+    $('#shared-feed').innerHTML=posts.map(p=>`<article class="post"><div class="post-head"><div class="avatar">${esc((p.name || '?')[0].toUpperCase())}</div><div><strong>${esc(p.name)}</strong><small>@${esc(p.username)}${p.is_mine?' · Ты':''}</small></div></div><p class="post-text">${esc(p.text)}</p></article>`).join('') || '<div class="panel">Пока нет постов. Напиши первым ✨</div>';
+  }catch(e){if(request!==sharedFeedRequest)return;if(sharedCurrent===id && $('#shared-feed'))$('#shared-feed').innerHTML=`<div class="error-panel">${esc(e.message)} <button class="quiet-button" id="shared-feed-retry">Повторить ↻</button></div>`;$('#shared-feed-retry')?.addEventListener('click',()=>refreshSharedFeed(id));}
 }
 async function createWorld(data) {
   const result = await api('/rest/v1/kazahstagram_worlds?select=id,title,data,updated_at', {method:'POST', headers:{Prefer:'return=representation'}, body:JSON.stringify({title:data.world,data})});
   if (!Array.isArray(result) || !result[0]) throw new Error('Не удалось создать мир.');
   activeWorld = result[0]; state = result[0].data; prepareWorld(); startHeroTimer(); feedMode='all'; profileTab='posts'; searchQuery=''; view = 'feed'; notice = ''; saveFailed = false; syncNotice = 'Мир сохранён'; renderGame();
 }
-async function logout() { if (activeWorld && !await flushWorld(true)) return; clearTimeout(deliveryTimer); clearTimeout(heroTimer); rememberSession(null); activeWorld = null; state = {}; forwardDraft = null; renderLanding(); }
+async function logout() { sharedCurrent = null; if (activeWorld && !await flushWorld(true)) return; clearTimeout(deliveryTimer); clearTimeout(heroTimer); rememberSession(null); activeWorld = null; state = {}; forwardDraft = null; renderLanding(); }
 function authorKey(username) { return String(username || '').replace(/^@+/, '').toLowerCase(); }
 function estimatedFollowers(username) { let h=0; for (const c of authorKey(username)) h=(Math.imul(h,31)+c.charCodeAt(0))>>>0; return 20 + h % 981; }
 function accountAvatar(username, name) { const a=state.accounts?.[authorKey(username)]; const img=a?.avatar; return typeof img === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(img) ? `<img src="${esc(img)}" alt="">` : esc((name || '?')[0].toUpperCase()); }

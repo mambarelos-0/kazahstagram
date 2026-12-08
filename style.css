@@ -661,3 +661,22 @@ dialog form{padding:32px}
 }
 
 .world-restore{margin-top:24px;text-align:right}
+
+/* Shared worlds reuse the same glass cards and typography as solo worlds. */
+.shared-worlds{margin-top:42px}
+.shared-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.shared-hint{color:var(--muted);font-size:12.5px;line-height:1.6;margin:12px 0 18px}
+.shared-form{max-width:760px;margin:32px auto;padding:28px}
+.shared-form .form-grid{margin:0 0 18px}
+.form-grid select{display:block;width:100%;margin-top:8px;padding:14px 18px;border:1px solid rgba(23,22,28,.08);border-radius:20px;background:rgba(255,255,255,.7);color:var(--ink);font:inherit}
+.shared-code,.shared-composer{max-width:760px;margin:18px auto;padding:24px}
+.shared-code p{color:var(--violet);font-weight:800;overflow-wrap:anywhere}
+.shared-code small{color:var(--muted)}
+.shared-composer label{display:block;margin:12px 0 8px;font-weight:700}
+.shared-composer textarea{display:block;width:100%;min-height:100px;padding:16px 20px;border:1px solid transparent;border-radius:24px;background:rgba(23,22,28,.045);color:var(--ink);font:inherit;resize:vertical}
+.shared-composer textarea:focus{outline:0;background:#fff;box-shadow:0 0 0 3px var(--violet-soft)}
+.shared-feed-heading{display:flex;justify-content:space-between;align-items:center;margin-top:30px}
+.shared-feed-heading h2{font-family:var(--serif);font-style:italic;font-size:28px}
+#shared-feed{max-width:760px;margin:0 auto}
+@media(max-width:600px){.shared-worlds .worlds-subheading{align-items:flex-start;gap:15px;flex-direction:column}.shared-form,.shared-composer,.shared-code{padding:20px}}
+@media (hover:none) and (pointer:coarse){.shared-composer textarea,.form-grid select{font-size:16px}}
