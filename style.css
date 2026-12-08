@@ -659,3 +659,5 @@ dialog form{padding:32px}
   input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]),
   textarea, select { font-size: 16px !important; }
 }
+
+.world-restore{margin-top:24px;text-align:right}

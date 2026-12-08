@@ -142,3 +142,19 @@ test('redesign adds decorative goals and events while keeping live controls and 
 test('navigation decoration only moves active pill without intercepting navigation',async()=>{
  const {w,load}=harness();const inline=w.document.querySelector('script:not([src])').textContent;load();w.eval(inline);const nav=w.document.querySelector('#navigation');assert.ok(nav.querySelector('.nav-pill'));const active=nav.querySelector('[data-view=goals]');Object.defineProperty(active,'offsetWidth',{value:80});Object.defineProperty(active,'offsetLeft',{value:120});nav.querySelector('[data-view=feed]').classList.remove('active');active.classList.add('active');await tick();assert.ok(nav.classList.contains('has-pill'));assert.equal(nav.querySelector('.nav-pill').style.width,'80px');assert.equal(nav.querySelector('.nav-pill').style.transform,'translateX(120px)');
 });
+
+test('restore a backup as a separate world without overwriting existing worlds',async()=>{
+ const {w,db,load}=harness();load();await login(w);
+ db.rows.push({id:'original',title:'Original',data:{world:'Original'},updated_at:'2026-01-01'});
+ const data={name:'Алия',username:'aliya',world:'Мода',scenario:'Мир знаменитостей',feed:[{name:'Алия',username:'aliya',text:'Пост',isUser:true}]};
+ const input=w.document.querySelector('#backup-file');Object.defineProperty(input,'files',{configurable:true,value:[new w.File([JSON.stringify({format:'kazahstagram-world-backup-v1',data})],'backup.json',{type:'application/json'})]});
+ input.dispatchEvent(new w.Event('change'));await tick();await tick();
+ assert.equal(db.rows.length,2);assert.equal(db.rows[0].title,'Original');assert.equal(db.rows[1].data.feed[0].text,'Пост');
+});
+test('reject invalid backups and respect cancellation',async()=>{
+ const {w,db,load}=harness();let message='';w.alert=x=>message=x;load();await login(w);
+ const input=w.document.querySelector('#backup-file');const setFile=x=>Object.defineProperty(input,'files',{configurable:true,value:[new w.File([x],'backup.json')]});
+ setFile('{');input.dispatchEvent(new w.Event('change'));await tick();assert.match(message,/JSON/);assert.equal(db.rows.length,0);
+ setFile(JSON.stringify({format:'kazahstagram-world-backup-v1',data:{name:'A',username:'a',world:'Мир',scenario:'История',feed:'broken'}}));input.dispatchEvent(new w.Event('change'));await tick();assert.match(message,/повреждена/);assert.equal(db.rows.length,0);
+ w.confirm=()=>false;setFile(JSON.stringify({format:'kazahstagram-world-backup-v1',data:{name:'A',username:'a',world:'Мир',scenario:'История'}}));input.dispatchEvent(new w.Event('change'));await tick();assert.equal(db.rows.length,0);
+});

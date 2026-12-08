@@ -50,7 +50,7 @@ test('only known characters can affect relationships or write first', async () =
   assert.deepEqual(data.relationship_changes,[{username:'ada',delta:-5}]); assert.equal(data.direct_message,null);
 });
 test('scenario mode requires a valid scenario response',async()=>{
-  providerOutput={title:'Новый мир',scenario:'Сценарий'};const data=await (await invoke({...base,mode:'scenario'})).json();assert.equal(data.title,'Новый мир');
+  providerOutput={title:'Новый мир',scenario:'Сценарий'};const data=await (await invoke({...base,mode:'scenario',bio:'популярная певица ходит на показы'})).json();assert.equal(data.title,'Новый мир');assert.match(lastPrompt,/популярная певица ходит на показы/);assert.match(lastPrompt,/Построй мир вокруг player_description/);
 });
 test('requested comments and initial character are supported',async()=>{
   providerOutput={posts:[{name:'News',username:'news',text:'News',comment_count:20}],characters:[{name:'Ada',username:'ada',description:'Friend',personality:'brave'}]};
