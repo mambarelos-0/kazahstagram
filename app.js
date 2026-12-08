@@ -165,11 +165,38 @@ async function loadWorlds() {
   catch (error) { $('#worlds-screen').innerHTML = `<div class="worlds-heading"><div><div class="eyebrow">ТВОИ ИСТОРИИ</div><h1>Мои миры</h1></div><button class="quiet-button" id="worlds-logout">Выйти</button></div><div class="error-panel"><strong>Не получилось загрузить миры</strong><p>${esc(error.message)}</p><button class="primary" id="reload-worlds">Попробовать снова ↗</button></div>`; $('#reload-worlds').onclick = loadWorlds; $('#worlds-logout').onclick = logout; }
 }
 function startHeroTimer() { clearTimeout(heroTimer); heroUntil=Date.now()+60000; const id=activeWorld?.id; heroTimer=setTimeout(()=>{ if (activeWorld?.id === id && view === 'feed') renderGame(); },60000); }
+// A backup is imported as a new world, never over an existing cloud save.
+function validateBackup(text) {
+  let backup; try { backup = JSON.parse(text); } catch { throw new Error('Не удалось прочитать JSON-файл.'); }
+  const data = backup?.data;
+  const object = x => x && typeof x === 'object' && !Array.isArray(x);
+  if (backup?.format !== 'kazahstagram-world-backup-v1' || !object(data) || !['name','username','world','scenario'].every(k=>typeof data[k] === 'string' && data[k].trim()) || data.world.length > 60) throw new Error('Это не подходящая резервная копия Kazahstagram.');
+  for (const key of ['feed','storyGoals','currentGoalIds','characters','notifications']) if (data[key] != null && !Array.isArray(data[key])) throw new Error('Резервная копия повреждена.');
+  for (const key of ['feed','storyGoals','characters','notifications']) if (data[key]?.some(x=>!object(x))) throw new Error('Резервная копия повреждена.');
+  if (data.accounts != null && (!object(data.accounts) || Object.values(data.accounts).some(x=>!object(x)))) throw new Error('Резервная копия повреждена.');
+  if (data.feed?.some(p=>p.comments != null && (!Array.isArray(p.comments) || p.comments.some(x=>!object(x))))) throw new Error('Резервная копия повреждена.');
+  return storageSafe(data);
+}
+function readBackup(file) {
+  return new Promise((resolve,reject)=>{ const reader = new FileReader(); reader.onload=()=>resolve(reader.result); reader.onerror=()=>reject(new Error('Не удалось прочитать файл.')); reader.readAsText(file); });
+}
+async function restoreBackup(input) {
+  const file = input.files?.[0]; if (!file || busy) return;
+  busy = true;
+  try {
+    if (file.size > 2000000) throw new Error('Файл слишком большой.');
+    const data = validateBackup(await readBackup(file));
+    if (!confirm(`Создать отдельный мир «${data.world}» из резервной копии? Существующие миры не изменятся.`)) return;
+    await createWorld(data);
+  } catch (error) { alert(error.message || 'Не удалось восстановить мир.'); }
+  finally { busy = false; input.value = ''; }
+}
 function renderWorlds() {
   showScreen('worlds');
   let legacy = null; try { legacy = JSON.parse(localStorage.getItem(LEGACY_KEY) || 'null'); } catch {}
   const cards = worlds.map(w => `<button class="world-tile" data-world-id="${esc(w.id)}"><div class="world-tile-art"><span>✳</span><small>ТВОЯ ИСТОРИЯ</small></div><div class="world-tile-body"><span class="world-status">● &nbsp; ПРОДОЛЖИТЬ ИСТОРИЮ</span><h3>${esc(w.title)}</h3><p>${esc(w.data?.name || 'Твой персонаж')} · @${esc(w.data?.username || 'player')}</p><span class="world-arrow">↗</span></div></button>`).join('');
-  $('#worlds-screen').innerHTML = `<div class="worlds-heading"><div><div class="eyebrow">✦ &nbsp; С РАДОСТЬЮ ЖДАЛИ ТЕБЯ</div><h1>Твои миры<span class="brand-dot">.</span></h1><p>Каждая история ждёт своего продолжения.</p></div><button class="quiet-button" id="worlds-logout">Выйти из аккаунта ↗</button></div><div class="worlds-subheading"><div><strong>Мои истории</strong><span>${worlds.length} ${worlds.length === 1 ? 'мир' : 'миров'}</span></div><button class="primary" id="new-world">＋ &nbsp; Новый мир</button></div>${legacy?.name ? '<div class="legacy-card"><div><strong>Нашли твою прежнюю историю ✨</strong><p>Перенеси персонажа и мир в аккаунт. Старые посты очищены.</p></div><button class="quiet-button" id="import-world">Перенести ↗</button></div>' : ''}<div class="world-grid">${cards}<button class="world-tile new-world-tile" id="new-world-card"><span>＋</span><strong>Создать новый мир</strong><small>Твоя следующая история</small></button></div>${worlds.length ? '' : '<p class="empty-worlds">Здесь появятся созданные тобой миры. Начни с первого ✨</p>'}<p class="worlds-footer">✳ &nbsp; KAZAHSTAGRAM &nbsp; · &nbsp; СОЗДАНО ДЛЯ ТВОИХ ИСТОРИЙ</p>`;
+  $('#worlds-screen').innerHTML = `<div class="worlds-heading"><div><div class="eyebrow">✦ &nbsp; С РАДОСТЬЮ ЖДАЛИ ТЕБЯ</div><h1>Твои миры<span class="brand-dot">.</span></h1><p>Каждая история ждёт своего продолжения.</p></div><button class="quiet-button" id="worlds-logout">Выйти из аккаунта ↗</button></div><div class="worlds-subheading"><div><strong>Мои истории</strong><span>${worlds.length} ${worlds.length === 1 ? 'мир' : 'миров'}</span></div><button class="primary" id="new-world">＋ &nbsp; Новый мир</button></div>${legacy?.name ? '<div class="legacy-card"><div><strong>Нашли твою прежнюю историю ✨</strong><p>Перенеси персонажа и мир в аккаунт. Старые посты очищены.</p></div><button class="quiet-button" id="import-world">Перенести ↗</button></div>' : ''}<div class="world-grid">${cards}<button class="world-tile new-world-tile" id="new-world-card"><span>＋</span><strong>Создать новый мир</strong><small>Твоя следующая история</small></button></div>${worlds.length ? '' : '<p class="empty-worlds">Здесь появятся созданные тобой миры. Начни с первого ✨</p>'}<div class="world-restore"><button class="quiet-button" id="restore-backup">Восстановить из файла ↥</button><input id="backup-file" type="file" accept=".json,application/json" hidden></div><p class="worlds-footer">✳ &nbsp; KAZAHSTAGRAM &nbsp; · &nbsp; СОЗДАНО ДЛЯ ТВОИХ ИСТОРИЙ</p>`;
+  $('#restore-backup').onclick = () => $('#backup-file').click(); $('#backup-file').onchange = event => restoreBackup(event.currentTarget);
   $('#worlds-logout').onclick = logout; $('#new-world').onclick = () => openSetup(true); $('#new-world-card').onclick = () => openSetup(true);
   $('#import-world')?.addEventListener('click', async () => { if (busy) return; busy = true; const button = $('#import-world'); button.disabled = true; try { const data = {...legacy}; delete data.posts; delete data.feed; delete data.pendingReaction; await createWorld(data); localStorage.removeItem(LEGACY_KEY); } catch(e) { alert(e.message); button.disabled = false; } finally { busy = false; } });
   document.querySelectorAll('[data-world-id]').forEach(btn => btn.addEventListener('click', () => { const found = worlds.find(w => w.id === btn.dataset.worldId); if (!found) return; activeWorld = found; forwardDraft = null; saveFailed = false; syncNotice = 'Мир сохранён'; const recovered = recoverWorld(found); if (!recovered) { activeWorld = null; return; } state = recovered; prepareWorld(); scheduleDelivery(); startHeroTimer(); feedMode='all'; profileTab='posts'; searchQuery=''; view = 'feed'; notice = ''; selectedCharacter = null; renderGame(); }));
