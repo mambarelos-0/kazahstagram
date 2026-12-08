@@ -706,3 +706,7 @@ dialog form{padding:32px}
 #shared-goal-list{max-width:760px;margin:20px auto}
 #shared-goal-list textarea{display:block;width:100%;min-height:75px;margin:8px 0;padding:12px 16px;border:1px solid transparent;border-radius:20px;background:rgba(23,22,28,.045);font:inherit;resize:vertical}
 @media(hover:none) and (pointer:coarse){#shared-goal-list textarea{font-size:16px}}
+#shared-forward-form label{display:block;font-size:13px;font-weight:700;margin:14px 0}
+#shared-forward-form select,#shared-forward-form textarea{display:block;width:100%;margin-top:8px;padding:14px 18px;border:1px solid transparent;border-radius:20px;background:rgba(23,22,28,.045);font:inherit;color:var(--ink)}
+#shared-forward-form textarea{min-height:90px;resize:vertical}
+@media(hover:none) and (pointer:coarse){#shared-forward-form select,#shared-forward-form textarea{font-size:16px}}

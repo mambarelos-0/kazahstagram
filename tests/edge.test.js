@@ -88,7 +88,7 @@ test('Gemini upstream status is reported without response secrets',async()=>{
 });
 
 test('20 characters are included in context and relationship changes',async()=>{
- const chars=Array.from({length:20},(_,i)=>({name:'C'+i,username:'u'+i,description:'friend',relationship:i}));providerOutput={posts:[{name:'A',username:'a',text:'Hi'}],relationship_changes:[{username:'u19',delta:2}]};const r=await (await invoke({...base,mode:'post',text:'Hello',characters:chars})).json();assert.equal(r.relationship_changes[0].username,'u19');assert.match(lastPrompt,/\"username\":\"u19\"/);assert.match(lastPrompt,/самостоятельных поста/);
+ const chars=Array.from({length:20},(_,i)=>({name:'C'+i,username:'u'+i,description:'friend',relationship:i}));providerOutput={posts:[{name:'A',username:'a',text:'Hi'}],relationship_changes:[{username:'u19',delta:2}]};const r=await (await invoke({...base,mode:'post',text:'Hello',characters:chars})).json();assert.equal(r.relationship_changes[0].username,'u19');assert.match(lastPrompt,/\"username\":\"u19\"/);assert.match(lastPrompt,/Мир живёт самостоятельно/);
 });
 
 test('temporary 503 retries once while claiming the application quota only once',async()=>{
@@ -102,4 +102,14 @@ test('real player username is passed to Gemini and model placeholder is correcte
  providerOutput={posts:[{name:'Ada',username:'ada',text:'Привет @player и @player.more. Снова @player.'}]};let r=await (await invoke({...base,username:'aliya',mode:'post',text:'hi'})).json();assert.match(lastPrompt,/\"player_username\":\"aliya\"/);const p=r.posts.find(p=>p.username==='ada');assert.equal(p.text,'Привет @aliya и @player.more. Снова @aliya.');
  providerOutput={comments:[{name:'Ada',username:'ada',text:'@player привет'}]};r=await (await invoke({...base,username:'aliya',mode:'comments',text:'hi',accounts:[{name:'Player',username:'player'}]})).json();assert.equal(r.comments[0].text,'@player привет');
  providerOutput={comments:[{name:'Ada',username:'ada',text:'@player привет'}]};r=await (await invoke({...base,username:'aliya',mode:'comments',text:'hi'})).json();assert.equal(r.comments[0].text,'@aliya привет');
+});
+
+test('generation distinguishes independent world stories and the author of a commented post',async()=>{
+ providerOutput={posts:[{name:'A',username:'a',text:'Дела города'}]};await invoke({...base,username:'aliya',mode:'post',text:'Мой пост'});assert.match(lastPrompt,/не менее двух третей постов/);assert.match(lastPrompt,/Не более трети постов/);
+ providerOutput={comments:[{name:'B',username:'b',text:'Обсуждаю тему'}]};await invoke({...base,username:'aliya',mode:'comments',text:'Пост @mira: Концерт',post_author:{name:'Мира',username:'mira',is_player:false}});assert.match(lastPrompt,/автор поста, player — читатель/);assert.match(lastPrompt,/"post_author":\{"name":"Мира","username":"mira","is_player":false\}/);
+ await invoke({...base,username:'aliya',mode:'comment_reply',text:'Ответ',post_author:{name:'Мира',username:'mira',is_player:false}});assert.match(lastPrompt,/остальные продолжают обсуждать тему поста/);
+});
+
+test('a post author actually named player is not rewritten to the reader',async()=>{
+ providerOutput={comments:[{name:'Ada',username:'ada',text:'@player отличная идея'}]};const response=await invoke({...base,username:'aliya',mode:'comments',text:'Пост @player',post_author:{name:'Автор',username:'player',is_player:false}});assert.equal((await response.json()).comments[0].text,'@player отличная идея');
 });

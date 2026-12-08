@@ -9,7 +9,7 @@ Deno.serve(async (req:Request)=>{
  const url=Deno.env.get('SUPABASE_URL'),anon=Deno.env.get('SUPABASE_ANON_KEY'),service=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
  if(!url||!anon||!service)return reply(503,{error:'Сервер не настроен.'});
  const authorization=req.headers.get('Authorization')||'';if(!/^Bearer [\w.-]+$/.test(authorization))return reply(401,{error:'Войди в аккаунт.'});
- let actor='', world='', client='', attempt='', goalTask=false;
+ let actor='', world='', client='', attempt='', postId='', goalTask=false, commentTask=false;
  const serviceRpc=async(name:string,body:unknown)=>{const r=await fetch(`${url}/rest/v1/rpc/${name}`,{method:'POST',headers:{apikey:service,Authorization:`Bearer ${service}`,'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error('Не удалось сохранить результат нейросети.');return r.status===204?null:r.json();};
  try{
    const userRes=await fetch(`${url}/auth/v1/user`,{headers:{apikey:anon,Authorization:authorization}});if(!userRes.ok)return reply(401,{error:'Вход истёк.'});
@@ -20,6 +20,20 @@ Deno.serve(async (req:Request)=>{
    const ctxRes=await fetch(`${url}/rest/v1/rpc/kazahstagram_shared_ai_context`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({p_world_id:world})});
    if(!ctxRes.ok)return reply(503,{error:'Не удалось проверить общий мир.'});const context=await ctxRes.json();if(context?.error)return reply(403,{error:context.error});
    const params={p_world_id:world,p_actor_id:actor,p_client_id:client};
+   if(data.task==='comments'){
+     commentTask=true;if(!uuid(data.post_id))return reply(400,{error:'Неверный пост.'});postId=data.post_id;
+     const postRes=await fetch(`${url}/rest/v1/rpc/kazahstagram_shared_comment_context`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({p_world_id:world,p_post_id:postId})});
+     if(!postRes.ok)return reply(503,{error:'Не удалось загрузить пост.'});const post=await postRes.json();if(post?.error)return reply(403,{error:post.error});
+     const commentParams={p_world_id:world,p_post_id:postId,p_actor_id:actor};const job=await serviceRpc('kazahstagram_shared_comment_ai_claim',commentParams);
+     if(job?.error)return reply(403,{error:job.error});if(job?.status==='done')return reply(200,{status:'done'});if(job?.status==='processing')return reply(409,{error:'Комментарии уже создаются. Обнови обсуждение немного позже.'});
+     if(job?.status!=='claimed'||!uuid(job.attempt_id))throw new Error('Не удалось начать создание комментариев.');attempt=job.attempt_id;
+     const content=`${String(post.name||'').slice(0,60)} @${String(post.username||'').slice(0,40)}: ${String(post.text||'').slice(0,1800)}`;
+     const generated=await fetch(`${url}/functions/v1/generate-feed`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({...context,mode:'comments',post_author:{name:post.name,username:post.username,is_player:String(post.username||'').toLowerCase()===String(context.username||'').toLowerCase()},text:content,comment_count:5})});
+     const output=await generated.json();if(!generated.ok || !Array.isArray(output.comments)){await serviceRpc('kazahstagram_shared_comment_ai_fail',{...commentParams,p_attempt_id:attempt});attempt='';return reply(generated.status===429?429:502,{error:typeof output?.error==='string'?output.error:'Не удалось создать комментарии.'});}
+     const result=await serviceRpc('kazahstagram_shared_comment_ai_finish',{...commentParams,p_attempt_id:attempt,p_comments:output.comments});
+     if(result?.error){await serviceRpc('kazahstagram_shared_comment_ai_fail',{...commentParams,p_attempt_id:attempt});attempt='';return reply(502,{error:result.error});}attempt='';
+     if(result?.status!=='done')return reply(502,{error:'Сохранение не подтверждено.'});return reply(200,{status:'done'});
+   }
    if(data.task==='goals' || data.task==='goal_check'){
      goalTask=true;
      if(typeof data.replace !== 'boolean' || (data.task==='goal_check' && (!uuid(data.target_id) || typeof data.evidence!=='string' || !data.evidence.trim() || data.evidence.length>2000)) || (data.task==='goals' && (data.target_id!=null || data.evidence))) return reply(400,{error:'Неверный запрос цели.'});
@@ -54,7 +68,7 @@ Deno.serve(async (req:Request)=>{
    const result=await serviceRpc('kazahstagram_shared_ai_finish',{...params,p_attempt_id:attempt,p_posts:output.posts});attempt='';
    if(result?.error)return reply(502,{error:result.error});if(result?.status!=='done')return reply(502,{error:'Сохранение не подтверждено. Повтори запрос.'});return reply(200,{status:'done'});
  }catch(e){
-   if(attempt)try{await serviceRpc(goalTask?'kazahstagram_shared_goal_fail':'kazahstagram_shared_ai_fail',{p_world_id:world,p_actor_id:actor,p_client_id:client,p_attempt_id:attempt});}catch{}
+   if(attempt)try{if(commentTask)await serviceRpc('kazahstagram_shared_comment_ai_fail',{p_world_id:world,p_post_id:postId,p_actor_id:actor,p_attempt_id:attempt});else await serviceRpc(goalTask?'kazahstagram_shared_goal_fail':'kazahstagram_shared_ai_fail',{p_world_id:world,p_actor_id:actor,p_client_id:client,p_attempt_id:attempt});}catch{}
    console.error('Shared generation failed');return reply(502,{error:'Не удалось завершить генерацию. Повтори запрос: уже сохранённые посты не продублируются.'});
  }
 });

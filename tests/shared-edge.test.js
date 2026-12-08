@@ -8,12 +8,16 @@ global.fetch=async(url,opt={})=>{const data=opt.body?JSON.parse(opt.body):null;r
  if(url.endsWith('/kazahstagram_shared_ai_context'))return Response.json(mode==='outsider'?{error:'Мир недоступен.'}:{name:'Алия',username:'aliya',bio:'звезда',world:'Мир',scenario:'История',own_action:'Недавний пост',recent:[],accounts:[]});
  if(url.endsWith('/kazahstagram_shared_events'))return Response.json([{title:'Тайна',answer:'Нашла ключ'}]);
  if(url.endsWith('/kazahstagram_shared_ai_characters_list'))return Response.json([{name:'Мира',username:'mira',description:'Подруга',personality:'Добрая'}]);
+ if(url.endsWith('/kazahstagram_shared_comment_context'))return Response.json({name:'Мира',username:'mira',text:'Исходный пост'});
+ if(url.endsWith('/kazahstagram_shared_comment_ai_claim'))return Response.json(mode==='done'?{status:'done'}:{status:'claimed',attempt_id:attempt});
+ if(url.endsWith('/kazahstagram_shared_comment_ai_finish'))return Response.json({status:'done'});
+ if(url.endsWith('/kazahstagram_shared_comment_ai_fail'))return new Response(null,{status:204});
  if(url.endsWith('/kazahstagram_shared_goals_list'))return Response.json({completed:0,current:[{id:client,title:'Цель',description:'Условие',completed:false}]});
  if(url.endsWith('/kazahstagram_shared_goal_claim'))return Response.json({status:'claimed',attempt_id:attempt,goal_count:5,target_goal:{id:client,title:'Цель',description:'Условие'},evidence:data.p_evidence});
  if(url.endsWith('/kazahstagram_shared_goal_finish'))return Response.json({status:'done'});
  if(url.endsWith('/kazahstagram_shared_goal_fail'))return new Response(null,{status:204});
  if(url.endsWith('/kazahstagram_shared_ai_claim'))return Response.json(mode==='done'?{status:'done'}:mode==='running'?{status:'processing'}:{status:'claimed',attempt_id:attempt});
- if(url.endsWith('/functions/v1/generate-feed'))return mode==='quota'?Response.json({error:'Лимит'},{status:429}):Response.json(data.mode==='goals'?{goals:[{title:'Цель',description:'Условие'}]}:data.mode==='goal_check'?{completed:true,reason:'Доказано'}:{posts:[{name:'Бот',username:'bot',text:'Пост'}]});
+ if(url.endsWith('/functions/v1/generate-feed'))return mode==='quota'?Response.json({error:'Лимит'},{status:429}):Response.json(data.mode==='comments'?{comments:[{name:'Бот',username:'bot',text:'Привет'}]}:data.mode==='goals'?{goals:[{title:'Цель',description:'Условие'}]}:data.mode==='goal_check'?{completed:true,reason:'Доказано'}:{posts:[{name:'Бот',username:'bot',text:'Пост'}]});
  if(url.endsWith('/kazahstagram_shared_ai_finish'))return Response.json({status:'done'});
  if(url.endsWith('/kazahstagram_shared_ai_fail'))return new Response(null,{status:204});throw Error('Unexpected network '+url);
 };
@@ -34,4 +38,8 @@ test('private goals use authenticated server context and service-only completion
  mode='ok';const result=await run({world_id:world,client_id:client,task:'goal_check',replace:false,target_id:attempt,evidence:'Нашла ключ',scenario:'FAKE'});assert.equal(result.status,200);
  const request=requests.find(r=>r.url.endsWith('generate-feed'));assert.equal(request.data.mode,'goal_check');assert.equal(request.data.scenario,'История');assert.equal(request.data.text,'Нашла ключ');assert.equal(request.data.target_goal.title,'Цель');assert.match(request.data.recent[0].text,/Нашла ключ/);assert.equal(request.data.characters[0].username,'mira');const finish=requests.find(r=>r.url.endsWith('shared_goal_finish'));assert.equal(finish.headers.Authorization,'Bearer service');assert.equal(finish.data.p_result.completed,true);
  assert.equal((await run({world_id:world,client_id:client,task:'goal_check',replace:false,target_id:'fake',evidence:'x'})).status,400);
+});
+test('comments generation uses server post, avoids repeats and saves via service',async()=>{
+ mode='ok';assert.equal((await run({world_id:world,client_id:client,task:'comments',post_id:attempt,text:'FAKE'})).status,200);const generated=requests.find(r=>r.url.endsWith('generate-feed'));assert.equal(generated.data.mode,'comments');assert.match(generated.data.text,/Исходный пост/);assert.equal(generated.data.text.includes('FAKE'),false);assert.deepEqual(generated.data.post_author,{name:'Мира',username:'mira',is_player:false});assert.equal(requests.find(r=>r.url.endsWith('shared_comment_ai_finish')).headers.Authorization,'Bearer service');
+ mode='done';assert.equal((await run({world_id:world,client_id:client,task:'comments',post_id:attempt})).status,200);assert.equal(requests.some(r=>r.url.endsWith('generate-feed')),false);
 });
