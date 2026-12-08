@@ -19,9 +19,19 @@ test('auth, limit and validation are enforced', async () => {
   assert.equal((await invoke({...base,mode:'post'})).status,400);
   claimed=false; assert.equal((await invoke({...base,mode:'event'})).status,429); claimed=true;
 });
-test('start returns bounded characters and comments', async () => {
-  providerOutput = {characters:[{name:'Ada',username:'@ada',description:'test',personality:'brave'}],posts:[{name:'Ada',username:'ada',text:'Welcome',comments:[{name:'B',username:'b',text:'Hi'}]}]};
-  const r = await invoke({...base,mode:'start'}); assert.equal(r.status,200); const data=await r.json(); assert.equal(data.characters[0].username,'ada'); assert.equal(data.posts[0].comments[0].text,'Hi');
+test('feed does not include comments, which are generated separately', async () => {
+  providerOutput = {posts:[{name:'Ada',username:'ada',text:'Welcome',comments:[{name:'B',username:'b',text:'Hi'}]}]};
+  const r = await invoke({...base,mode:'start'}); assert.equal(r.status,200); const data=await r.json(); assert.equal(data.posts[0].comments,undefined);
+  providerOutput = {comments:[{name:'B',username:'@b',text:'Hi'}]}; const comments=await (await invoke({...base,mode:'comments',text:'Post'})).json(); assert.equal(comments.comments[0].username,'b');
+});
+test('plot goals and goal checks are validated',async()=>{
+  providerOutput={goals:[{title:'Найти ключ',description:'Отыскать ключ в городе'}]}; const data=await (await invoke({...base,mode:'goals'})).json(); assert.equal(data.goals[0].title,'Найти ключ');
+  providerOutput={completed:true,reason:'Ключ найден'}; assert.equal((await (await invoke({...base,mode:'goal_check',text:'Нашёл ключ',target_goal:{id:'g',title:'ключ',description:'найти'}})).json()).completed,true);
+  providerOutput={completed:'yes'}; assert.equal((await invoke({...base,mode:'goal_check',text:'ok',target_goal:{id:'g',title:'ключ',description:'найти'}})).status,502);
+});
+test('goal updates only contain known uncompleted goal ids',async()=>{
+  providerOutput={posts:[{name:'A',username:'a',text:'Hi'}],goal_updates:[{id:'g1',completed:true,reason:'yes'},{id:'fake',completed:true}]};
+  const data=await (await invoke({...base,mode:'post',text:'hello',goals:[{id:'g1',title:'find',description:'do'}]})).json(); assert.equal(data.goal_updates.length,1);assert.equal(data.goal_updates[0].id,'g1');
 });
 test('events and chat have separate schemas and bounded relationship changes', async () => {
   providerOutput = {event:{title:'Note',description:'What do you do?'}};
