@@ -97,3 +97,9 @@ test('temporary 503 retries once while claiming the application quota only once'
 test('429 is not retried and persistent 503 is attempted at most twice',async()=>{
  providerCalls=0;providerSequence=[429];let result=await invoke({...base,mode:'comments',text:'Post'});assert.equal(result.status,429);assert.equal(providerCalls,1);providerCalls=0;providerSequence=[503,503,200];result=await invoke({...base,mode:'comments',text:'Post'});assert.equal(result.status,502);assert.equal(providerCalls,2);assert.match((await result.json()).error,/повторная попытка/);providerSequence=[];
 });
+
+test('real player username is passed to Gemini and model placeholder is corrected without touching real accounts',async()=>{
+ providerOutput={posts:[{name:'Ada',username:'ada',text:'Привет @player и @player.more. Снова @player.'}]};let r=await (await invoke({...base,username:'aliya',mode:'post',text:'hi'})).json();assert.match(lastPrompt,/\"player_username\":\"aliya\"/);const p=r.posts.find(p=>p.username==='ada');assert.equal(p.text,'Привет @aliya и @player.more. Снова @aliya.');
+ providerOutput={comments:[{name:'Ada',username:'ada',text:'@player привет'}]};r=await (await invoke({...base,username:'aliya',mode:'comments',text:'hi',accounts:[{name:'Player',username:'player'}]})).json();assert.equal(r.comments[0].text,'@player привет');
+ providerOutput={comments:[{name:'Ada',username:'ada',text:'@player привет'}]};r=await (await invoke({...base,username:'aliya',mode:'comments',text:'hi'})).json();assert.equal(r.comments[0].text,'@aliya привет');
+});
