@@ -40,7 +40,7 @@ test('events and chat have separate schemas and bounded relationship changes', a
   assert.deepEqual(await (await invoke({...base,mode:'chat',text:'Hi'})).json(),{reply:'Hello!',relationship_delta:5});
 });
 test('legacy array posts and malformed model output are handled', async () => {
-  providerOutput = [{name:'A',username:'a',text:'Hello'}]; assert.equal((await (await invoke({...base,text:'Hello'})).json()).posts.length,1);
+  providerOutput = [{name:'A',username:'a',text:'Hello'}]; assert.ok((await (await invoke({...base,text:'Hello'})).json()).posts.some(p=>p.username==='a'));
   providerOutput = {posts:[]}; assert.equal((await invoke({...base,text:'Hello'})).status,502);
 });
 
@@ -69,4 +69,9 @@ test('virality is bounded for follower growth',async()=>{
 
 test('social events are restricted to known accounts',async()=>{
  providerOutput={posts:[{name:'A',username:'a',text:'Hello'}],new_followers:['friend','unknown'],liked_by:['friend','unknown']};const r=await (await invoke({...base,mode:'post',text:'hello',accounts:[{name:'Friend',username:'friend',memory:['hello']}]})).json();assert.deepEqual(r.new_followers,['friend']);assert.deepEqual(r.liked_by,['friend']);
+});
+
+test('news channels have explicit badges and a fallback for old worlds',async()=>{
+ providerOutput={posts:[{name:'A',username:'a',text:'Hi'}]};let r=await (await invoke({...base,mode:'post',text:'Hello'})).json();assert.ok(r.posts.some(p=>p.is_news && p.username==='world_news'));
+ providerOutput={posts:[{name:'Газета',username:'gazeta',text:'Новость',is_news:true}]};r=await (await invoke({...base,mode:'start'})).json();assert.equal(r.posts.length,1);assert.equal(r.posts[0].is_news,true);
 });
