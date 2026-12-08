@@ -9,7 +9,7 @@ Deno.serve(async (req:Request)=>{
  const url=Deno.env.get('SUPABASE_URL'),anon=Deno.env.get('SUPABASE_ANON_KEY'),service=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
  if(!url||!anon||!service)return reply(503,{error:'Сервер не настроен.'});
  const authorization=req.headers.get('Authorization')||'';if(!/^Bearer [\w.-]+$/.test(authorization))return reply(401,{error:'Войди в аккаунт.'});
- let actor='', world='', client='', attempt='', postId='', goalTask=false, commentTask=false;
+ let actor='', world='', client='', attempt='', postId='', responseComment='', goalTask=false, commentTask=false;
  const serviceRpc=async(name:string,body:unknown)=>{const r=await fetch(`${url}/rest/v1/rpc/${name}`,{method:'POST',headers:{apikey:service,Authorization:`Bearer ${service}`,'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error('Не удалось сохранить результат нейросети.');return r.status===204?null:r.json();};
  try{
    const userRes=await fetch(`${url}/auth/v1/user`,{headers:{apikey:anon,Authorization:authorization}});if(!userRes.ok)return reply(401,{error:'Вход истёк.'});
@@ -33,6 +33,18 @@ Deno.serve(async (req:Request)=>{
      const result=await serviceRpc('kazahstagram_shared_comment_ai_finish',{...commentParams,p_attempt_id:attempt,p_comments:output.comments});
      if(result?.error){await serviceRpc('kazahstagram_shared_comment_ai_fail',{...commentParams,p_attempt_id:attempt});attempt='';return reply(502,{error:result.error});}attempt='';
      if(result?.status!=='done')return reply(502,{error:'Сохранение не подтверждено.'});return reply(200,{status:'done'});
+   }
+   if(data.task==='comment_reply'){
+     if(!uuid(data.comment_id))return reply(400,{error:'Неверный комментарий.'});responseComment=data.comment_id;
+     const responseParams={p_world_id:world,p_comment_id:responseComment,p_actor_id:actor};const job=await serviceRpc('kazahstagram_shared_comment_response_claim',responseParams);
+     if(job?.error)return reply(403,{error:job.error});if(job?.status==='done')return reply(200,{status:'done'});if(job?.status==='processing')return reply(409,{error:'Ответы уже создаются. Попробуй повторить позже.'});
+     if(job?.status!=='claimed'||!uuid(job.attempt_id)||!uuid(job.post_id))throw new Error('Не удалось начать создание ответов.');attempt=job.attempt_id;
+     const userRpc=async(name:string,body:unknown)=>{const r=await fetch(`${url}/rest/v1/rpc/${name}`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error('Не удалось загрузить обсуждение.');const result=await r.json();if(result?.error)throw new Error('Обсуждение недоступно.');return result;};
+     const [post,history]=await Promise.all([userRpc('kazahstagram_shared_comment_context',{p_world_id:world,p_post_id:job.post_id}),userRpc('kazahstagram_shared_comments_list',{p_world_id:world,p_post_id:job.post_id})]);if(!Array.isArray(history))throw new Error('Не удалось загрузить обсуждение.');
+     const content=`Пост @${String(post.username||'').slice(0,40)}: ${String(post.text||'').slice(0,1300)}. Комментарий @${String(context.username||'').slice(0,40)}: ${String(job.text||'').slice(0,600)}`.slice(0,2000);
+     const generated=await fetch(`${url}/functions/v1/generate-feed`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({...context,mode:'comment_reply',post_author:{name:post.name,username:post.username,is_player:String(post.username||'').toLowerCase()===String(context.username||'').toLowerCase()},text:content,comment_history:history.slice(-12)})});
+     const output=await generated.json();if(!generated.ok||!Array.isArray(output.comments)){await serviceRpc('kazahstagram_shared_comment_response_fail',{...responseParams,p_attempt_id:attempt});attempt='';return reply(generated.status===429?429:502,{error:typeof output?.error==='string'?output.error:'Не удалось создать ответы.'});}
+     const result=await serviceRpc('kazahstagram_shared_comment_response_finish',{...responseParams,p_attempt_id:attempt,p_comments:output.comments});if(result?.error){await serviceRpc('kazahstagram_shared_comment_response_fail',{...responseParams,p_attempt_id:attempt});attempt='';return reply(502,{error:result.error});}attempt='';return result?.status==='done'?reply(200,{status:'done'}):reply(502,{error:'Сохранение не подтверждено.'});
    }
    if(data.task==='goals' || data.task==='goal_check'){
      goalTask=true;
@@ -68,7 +80,7 @@ Deno.serve(async (req:Request)=>{
    const result=await serviceRpc('kazahstagram_shared_ai_finish',{...params,p_attempt_id:attempt,p_posts:output.posts});attempt='';
    if(result?.error)return reply(502,{error:result.error});if(result?.status!=='done')return reply(502,{error:'Сохранение не подтверждено. Повтори запрос.'});return reply(200,{status:'done'});
  }catch(e){
-   if(attempt)try{if(commentTask)await serviceRpc('kazahstagram_shared_comment_ai_fail',{p_world_id:world,p_post_id:postId,p_actor_id:actor,p_attempt_id:attempt});else await serviceRpc(goalTask?'kazahstagram_shared_goal_fail':'kazahstagram_shared_ai_fail',{p_world_id:world,p_actor_id:actor,p_client_id:client,p_attempt_id:attempt});}catch{}
+   if(attempt)try{if(responseComment)await serviceRpc('kazahstagram_shared_comment_response_fail',{p_world_id:world,p_comment_id:responseComment,p_actor_id:actor,p_attempt_id:attempt});else if(commentTask)await serviceRpc('kazahstagram_shared_comment_ai_fail',{p_world_id:world,p_post_id:postId,p_actor_id:actor,p_attempt_id:attempt});else await serviceRpc(goalTask?'kazahstagram_shared_goal_fail':'kazahstagram_shared_ai_fail',{p_world_id:world,p_actor_id:actor,p_client_id:client,p_attempt_id:attempt});}catch{}
    console.error('Shared generation failed');return reply(502,{error:'Не удалось завершить генерацию. Повтори запрос: уже сохранённые посты не продублируются.'});
  }
 });
