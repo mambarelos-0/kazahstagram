@@ -685,3 +685,18 @@ dialog form{padding:32px}
 .shared-comment .comment-content{min-width:0}
 .shared-comment .comment-content p{overflow-wrap:anywhere}
 .post-actions [data-shared-like][aria-pressed=true]{background:var(--orange-soft);color:var(--orange)}
+.shared-menu{margin:24px 0 0}
+.shared-people-list{max-width:760px;margin:24px auto}
+.shared-person{display:flex;align-items:flex-start;gap:16px;margin-bottom:14px;padding:22px}
+.shared-person-body{min-width:0;flex:1}
+.shared-person-body p{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink-2)}
+.shared-person-body .shared-actions{margin-top:12px}
+.shared-chat-messages{display:flex;flex-direction:column;gap:10px;max-width:760px;min-height:140px;margin:16px auto;padding:20px}
+.shared-chat-messages .chat-bubble{white-space:pre-wrap;overflow-wrap:anywhere}
+.shared-events-list{max-width:760px;margin:24px auto}
+.shared-event{padding:24px;margin-bottom:16px}
+.shared-event h2{font-family:var(--serif);font-style:italic;font-size:28px;margin:12px 0}
+.shared-event p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
+.shared-event textarea{display:block;width:100%;min-height:100px;margin:10px 0;padding:16px 20px;border:1px solid transparent;border-radius:24px;background:rgba(23,22,28,.045);font:inherit;resize:vertical}
+.event-publish{display:flex;gap:10px;align-items:center;margin:12px 0;color:var(--ink-2);font-size:13px}
+@media(hover:none) and (pointer:coarse){.shared-event textarea{font-size:16px}}
