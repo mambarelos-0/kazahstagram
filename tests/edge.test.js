@@ -58,3 +58,7 @@ test('requested comments and initial character are supported',async()=>{
   providerOutput={comments:Array.from({length:20},(_,i)=>({name:`N${i}`,username:`n${i}`,text:'@other спор'}))};
   const data=await (await invoke({...base,mode:'comments',text:'News',comment_count:20})).json();assert.equal(data.comments.length,20);
 });
+test('comment follow-ups and optional delayed character message',async()=>{
+  providerOutput={comments:[{name:'A',username:'a',text:'@aliya Привет',bio:'читатель',followers:200}]}; const reply=await (await invoke({...base,mode:'comment_reply',text:'комментарий'})).json();assert.equal(reply.comments[0].followers,200);
+  providerOutput={reply:'Привет',relationship_delta:1,follow_up:'Я кое-что вспомнил'}; const chat=await (await invoke({...base,mode:'chat',text:'привет'})).json();assert.equal(chat.follow_up,'Я кое-что вспомнил');
+});
