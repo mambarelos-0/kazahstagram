@@ -66,3 +66,7 @@ test('comment follow-ups and optional delayed character message',async()=>{
 test('virality is bounded for follower growth',async()=>{
  providerOutput={posts:[{name:'A',username:'a',text:'News'}],virality:99};const r=await (await invoke({...base,mode:'post',text:'hello'})).json();assert.equal(r.virality,1.5);
 });
+
+test('social events are restricted to known accounts',async()=>{
+ providerOutput={posts:[{name:'A',username:'a',text:'Hello'}],new_followers:['friend','unknown'],liked_by:['friend','unknown']};const r=await (await invoke({...base,mode:'post',text:'hello',accounts:[{name:'Friend',username:'friend',memory:['hello']}]})).json();assert.deepEqual(r.new_followers,['friend']);assert.deepEqual(r.liked_by,['friend']);
+});
