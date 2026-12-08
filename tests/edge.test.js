@@ -5,11 +5,11 @@ const env = {SUPABASE_URL:'https://unit.invalid',SUPABASE_ANON_KEY:'public',SUPA
 global.Deno = {env:{get:key=>env[key]},serve:fn=>{handler=fn;}};
 require('../supabase/functions/generate-feed/index.ts');
 const base = {name:'Алия',world:'Город',scenario:'Тайна'};
-let providerOutput, claimed = true, userAllowed = true;
-global.fetch = async (url) => {
+let providerOutput, claimed = true, userAllowed = true, providerStatus = 200, lastPrompt = '';
+global.fetch = async (url,opt={}) => {
   if (url.endsWith('/auth/v1/user')) return userAllowed ? Response.json({id:'abc',is_anonymous:false}) : new Response(null,{status:401});
   if (url.includes('/rpc/')) return Response.json(claimed);
-  if (url.includes('generativelanguage')) return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(providerOutput)}]}}]});
+  if (url.includes('generativelanguage')) { lastPrompt=JSON.parse(opt.body).contents[0].parts[0].text; if(providerStatus!==200) return Response.json({error:{message:'secret should not leak'}},{status:providerStatus}); return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(providerOutput)}]}}]}); }
   throw Error('Unexpected network call');
 };
 async function invoke(body, token = 'Bearer abc') { return handler(new Request('https://unit.invalid',{method:'POST',headers:{Authorization:token},body:JSON.stringify(body)})); }
@@ -78,4 +78,11 @@ test('news channels have explicit badges and a fallback for old worlds',async()=
 
 test('character profile validates account and model response',async()=>{
  assert.equal((await invoke({...base,mode:'character_profile'})).status,400);providerOutput={description:'Горожанин',personality:'Смелый'};let r=await (await invoke({...base,mode:'character_profile',account:{name:'A',username:'a',posts:['Привет']}})).json();assert.equal(r.description,'Горожанин');providerOutput={description:'Только описание'};assert.equal((await invoke({...base,mode:'character_profile',account:{name:'A',username:'a'}})).status,502);
+});
+
+test('event prompt contains bounded relationship and recent chat',async()=>{
+ providerOutput={event:{title:'Event',description:'Story'}};const r=await invoke({...base,mode:'event',characters:[{name:'Friend',username:'friend',description:'Friend',relationship:42,recent_chat:[{role:'player',text:'Наш секрет'}]}]});assert.equal(r.status,200);assert.match(lastPrompt,/Наш секрет/);assert.match(lastPrompt,/\"relationship\":42/);
+});
+test('Gemini upstream status is reported without response secrets',async()=>{
+ providerStatus=503;const r=await invoke({...base,mode:'event'});providerStatus=200;const d=await r.json();assert.equal(r.status,502);assert.match(d.error,/503/);assert.doesNotMatch(d.error,/secret/);
 });
