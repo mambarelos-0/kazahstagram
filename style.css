@@ -710,3 +710,10 @@ dialog form{padding:32px}
 #shared-forward-form select,#shared-forward-form textarea{display:block;width:100%;margin-top:8px;padding:14px 18px;border:1px solid transparent;border-radius:20px;background:rgba(23,22,28,.045);font:inherit;color:var(--ink)}
 #shared-forward-form textarea{min-height:90px;resize:vertical}
 @media(hover:none) and (pointer:coarse){#shared-forward-form select,#shared-forward-form textarea{font-size:16px}}
+/* Report actions and moderation are available without taking over the feed. */
+.report-menu{position:relative;margin-left:auto;flex:none}
+.report-menu summary{list-style:none;cursor:pointer;display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--chip);color:var(--ink-2);letter-spacing:1px}
+.report-menu summary::-webkit-details-marker{display:none}
+.report-menu button{position:absolute;right:0;top:38px;z-index:5;white-space:nowrap;border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:var(--bg);color:var(--ink);box-shadow:0 8px 22px #0002;cursor:pointer}
+.admin-entry{margin-left:10px;border:0;background:none;color:inherit;font:inherit;opacity:.55;cursor:pointer}
+.admin-report{margin-top:14px}.report-content{white-space:pre-wrap;overflow-wrap:anywhere}
