@@ -105,7 +105,7 @@ test('real player username is passed to Gemini and model placeholder is correcte
 });
 
 test('generation distinguishes independent world stories and the author of a commented post',async()=>{
- providerOutput={posts:[{name:'A',username:'a',text:'Дела города'}]};await invoke({...base,username:'aliya',mode:'post',text:'Мой пост'});assert.match(lastPrompt,/не менее семи постов/);assert.match(lastPrompt,/2–3 поста от разных авторов/);assert.match(lastPrompt,/не перефразируй недавние посты/i);assert.match(lastPrompt,/не группируй их по шаблону/);
+ providerOutput={posts:[{name:'A',username:'a',text:'Дела города'}]};await invoke({...base,username:'aliya',mode:'post',text:'Мой пост'});assert.match(lastPrompt,/2–4 разных автора обсуждают одно конкретное общественное событие/);assert.match(lastPrompt,/2–3 поста от разных авторов/);assert.match(lastPrompt,/не перефразируй недавние посты/i);assert.match(lastPrompt,/не группируй их по шаблону/);
  providerOutput={comments:[{name:'B',username:'b',text:'Обсуждаю тему'}]};await invoke({...base,username:'aliya',mode:'comments',text:'Пост @mira: Концерт',post_author:{name:'Мира',username:'mira',is_player:false}});assert.match(lastPrompt,/автор поста, player — читатель/);assert.match(lastPrompt,/"post_author":\{"name":"Мира","username":"mira","is_player":false\}/);
  await invoke({...base,username:'aliya',mode:'comment_reply',text:'Ответ',post_author:{name:'Мира',username:'mira',is_player:false}});assert.match(lastPrompt,/остальные продолжают обсуждать тему поста/);
 });
@@ -147,7 +147,7 @@ test('human handles cannot be generated as posts or comments, including case var
  providerOutput={posts:[{name:'Игрок',username:'aliya',text:'Подделка'}]};assert.equal((await invoke({...base,username:'aliya',mode:'start'})).status,502);
 });
 test('reaction prompt distinguishes events from ordinary posts',async()=>{
- providerOutput={posts:[{name:'А',username:'a',text:'Пост'}]};await invoke({...base,mode:'post',text:'Выбор',fromEvent:true});assert.match(lastPrompt,/После события 4–6 постов/);assert.match(lastPrompt,/не менее пяти/);await invoke({...base,mode:'post',text:'Пост'});assert.match(lastPrompt,/После обычного поста 2–3 поста/);assert.doesNotMatch(lastPrompt,/После события 4–6 постов/);
+ providerOutput={posts:[{name:'А',username:'a',text:'Пост'}]};await invoke({...base,mode:'post',text:'Выбор',fromEvent:true});assert.match(lastPrompt,/После события 4–6 постов/);assert.match(lastPrompt,/Часть постов должна быть самостоятельной/);await invoke({...base,mode:'post',text:'Пост'});assert.match(lastPrompt,/После обычного поста 2–3 поста/);assert.doesNotMatch(lastPrompt,/После события 4–6 постов/);
 });
 test('bulk avatar selection accepts only valid selections for requested non-human non-main accounts',async()=>{
  providerOutput={avatars:[{username:'CAT',avatar_id:'05'},{username:'cat',avatar_id:'06'},{username:'hero',avatar_id:'02'},{username:'human',avatar_id:'03'},{username:'aliya',avatar_id:'04'},{username:'unknown',avatar_id:'01'},{username:'bad',avatar_id:'../x'}]};const r=await (await invoke({...base,mode:'avatar_selection',username:'aliya',accounts:[{name:'Кошка',username:'cat'},{name:'Герой',username:'hero'},{name:'Игрок',username:'human',is_player:true},{name:'Я',username:'aliya'},{name:'Бот',username:'bad'}],characters:[{name:'Герой',username:'hero'}]})).json();assert.deepEqual(r.avatars,[{username:'cat',avatar_id:'05'}]);assert.match(lastPrompt,/Для каждого аккаунта из accounts/);
@@ -155,4 +155,13 @@ test('bulk avatar selection accepts only valid selections for requested non-huma
 test('event prompt sometimes includes relationship dilemmas, outcome only changes known characters',async()=>{
  providerOutput={event:{title:'Случай',description:'Описание'}};await invoke({...base,mode:'event'});assert.match(lastPrompt,/Лишь иногда предлагай личную ситуацию/);assert.match(lastPrompt,/Не превращай каждое событие в конфликт/);
  providerOutput={relationship_changes:[{username:'mira',delta:20},{username:'MIRA',delta:2},{username:'unknown',delta:-4}]};const r=await (await invoke({...base,mode:'event_outcome',text:'Я помог',event:'Ситуация',characters:[{name:'Мира',username:'mira'}]})).json();assert.deepEqual(r.relationship_changes,[{username:'mira',delta:5}]);
+});
+
+test('addressed bot reacts to direct post and comment mentions without impersonating players',async()=>{
+ providerOutput={posts:[{name:'Bot',username:'bot',text:'Мне неприятно'}]};
+ await invoke({...base,mode:'post',username:'aliya',text:'@BoT ты меня обидел',accounts:[{name:'Bot',username:'bot'},{name:'Human',username:'human',is_player:true}]});assert.match(lastPrompt,/игрок прямо обратился к AI-аккаунтам/);assert.match(lastPrompt,/обида, несогласие/);assert.match(lastPrompt,/\"username\":\"bot\"/);
+ await invoke({...base,mode:'post',username:'aliya',text:'@human привет',accounts:[{name:'Human',username:'human',is_player:true}]});assert.doesNotMatch(lastPrompt,/игрок прямо обратился к AI-аккаунтам/);
+ providerOutput={comments:[{name:'Bot',username:'bot',text:'Не согласен'}]};
+ await invoke({...base,mode:'comment_reply',username:'aliya',text:'Пост @other: обычный текст. Комментарий @aliya: @bot грубо',accounts:[{name:'Bot',username:'bot'}],comment_history:[{name:'Алия',username:'aliya',text:'@bot грубо'}]});assert.match(lastPrompt,/игрок прямо обратился к AI-аккаунтам/);assert.match(lastPrompt,/ответит ПО СУЩЕСТВУ/);
+ await invoke({...base,mode:'comment_reply',username:'aliya',text:'Пост @bot: текст. Комментарий @aliya: здравствуйте',accounts:[{name:'Bot',username:'bot'}],comment_history:[{name:'Алия',username:'aliya',text:'здравствуйте'}]});assert.doesNotMatch(lastPrompt,/игрок прямо обратился к AI-аккаунтам/);
 });
