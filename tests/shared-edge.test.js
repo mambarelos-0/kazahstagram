@@ -11,7 +11,7 @@ global.fetch=async(url,opt={})=>{const data=opt.body?JSON.parse(opt.body):null;r
  if(url.endsWith('/kazahstagram_shared_event_relationship_fail'))return new Response(null,{status:204});
  if(url.endsWith('/kazahstagram_shared_avatar_candidates'))return Response.json(mode==='empty'?[]:[{name:'Кот',username:'cat',bio:'Кошка'}]);
  if(url.endsWith('/kazahstagram_shared_avatar_finish'))return Response.json({status:'done',processed:data.p_avatars.length});
- if(url.endsWith('/kazahstagram_shared_events'))return Response.json([{title:'Тайна',answer:'Нашла ключ'}]);
+ if(url.endsWith('/kazahstagram_shared_events'))return Response.json([{id:attempt,title:'Тайна',description:'Секрет',answer:'Нашла ключ',published:mode!=='privateEvent'}]);
  if(url.endsWith('/kazahstagram_shared_ai_characters_list'))return Response.json([{name:'Мира',username:'mira',description:'Подруга',personality:'Добрая'}]);
  if(url.endsWith('/kazahstagram_shared_comment_response_claim'))return Response.json(mode==='done'?{status:'done'}:mode==='outsiderComment'?{error:'Комментарий недоступен.'}:{status:'claimed',attempt_id:attempt,post_id:client,text:'Мой комментарий'});
  if(url.endsWith('/kazahstagram_shared_comment_response_finish'))return Response.json({status:'done'});
@@ -63,4 +63,11 @@ test('shared avatar backfill uses server candidates and service-only save',async
 test('private event outcome uses server event and characters and can be retried safely',async()=>{
  mode='ok';let res=await run({world_id:world,client_id:client,task:'event_outcome',event_id:attempt,text:'FAKE'});assert.equal(res.status,200);const generated=requests.find(r=>r.url.endsWith('generate-feed'));assert.equal(generated.data.text,'Я помог');assert.match(generated.data.event,/Мира ошиблась/);assert.equal(generated.data.characters[0].username,'mira');assert.equal(requests.find(r=>r.url.endsWith('shared_event_relationship_finish')).headers.Authorization,'Bearer service');
  mode='done';assert.equal((await run({world_id:world,client_id:client,task:'event_outcome',event_id:attempt})).status,200);assert.equal(requests.some(r=>r.url.endsWith('generate-feed')),false);mode='outsiderEvent';assert.equal((await run({world_id:world,client_id:client,task:'event_outcome',event_id:attempt})).status,403);mode='quota';assert.equal((await run({world_id:world,client_id:client,task:'event_outcome',event_id:attempt})).status,429);assert.ok(requests.some(r=>r.url.endsWith('shared_event_relationship_fail')));
+});
+
+
+test('feed uses main characters and reacts only to a published event answer',async()=>{
+ mode='ok';assert.equal((await run()).status,200);assert.equal(requests.find(r=>r.url.endsWith('generate-feed')).data.characters[0].username,'mira');
+ let res=await run({world_id:world,client_id:attempt,event_id:attempt,text:'FAKE'});assert.equal(res.status,200);let body=requests.find(r=>r.url.endsWith('generate-feed')).data;assert.equal(body.text,'Нашла ключ');assert.equal(body.fromEvent,true);assert.equal(body.event,undefined);assert.equal(JSON.stringify(body).includes('Секрет'),false);
+ assert.equal((await run({world_id:world,client_id:client,event_id:attempt})).status,400);mode='privateEvent';assert.equal((await run({world_id:world,client_id:attempt,event_id:attempt})).status,403);assert.equal(requests.some(r=>r.url.endsWith('generate-feed')),false);
 });

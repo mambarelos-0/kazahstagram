@@ -165,3 +165,9 @@ test('addressed bot reacts to direct post and comment mentions without impersona
  await invoke({...base,mode:'comment_reply',username:'aliya',text:'Пост @other: обычный текст. Комментарий @aliya: @bot грубо',accounts:[{name:'Bot',username:'bot'}],comment_history:[{name:'Алия',username:'aliya',text:'@bot грубо'}]});assert.match(lastPrompt,/игрок прямо обратился к AI-аккаунтам/);assert.match(lastPrompt,/ответит ПО СУЩЕСТВУ/);
  await invoke({...base,mode:'comment_reply',username:'aliya',text:'Пост @bot: текст. Комментарий @aliya: здравствуйте',accounts:[{name:'Bot',username:'bot'}],comment_history:[{name:'Алия',username:'aliya',text:'здравствуйте'}]});assert.doesNotMatch(lastPrompt,/игрок прямо обратился к AI-аккаунтам/);
 });
+
+
+test('chat prompt excludes post schema and rejects serialized post data',async()=>{
+ providerOutput={reply:'name»:»В.В Путин»,»username»:»putin»,»text»:»Привет»'};const bad=await invoke({...base,mode:'chat',text:'Привет'});assert.equal(bad.status,502);assert.doesNotMatch(lastPrompt,/Формат поста:/);
+ providerOutput={reply:'Привет!'};const ok=await invoke({...base,mode:'chat',text:'Привет'});assert.equal(ok.status,200);assert.equal((await ok.json()).reply,'Привет!');
+});
