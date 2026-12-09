@@ -557,6 +557,29 @@ async function refreshSharedChat(world,person,container,silent=false){
     container.querySelectorAll('[data-forward-source]').forEach(button=>button.onclick=async()=>{try{const post=await sharedRpc('kazahstagram_shared_post_get',{p_world_id:world.id,p_post_id:button.dataset.forwardSource});if(button.isConnected)openSharedDiscussion(world,post);}catch(e){if(button.isConnected)alert(e.message);}});
   }catch(e){if(silent)return;if(container.isConnected&&request===sharedChatRequest)container.innerHTML=`<div class="error-panel">${esc(e.message)} <button class="quiet-button" id="player-chat-retry">Повторить ↻</button></div>`;$('#player-chat-retry')?.addEventListener('click',()=>refreshSharedChat(world,person,container));}
 }
+async function assignExistingAvatars() {
+  if(generating || !activeWorld)return;
+  const worldId=activeWorld.id;
+  const eligible=a=>a && a.username && !a.avatar && !a.avatar_id && !a.avatar_selection_checked && !a.isPlaceholder && authorKey(a.username)!==authorKey(state.username) && !(state.characters||[]).some(c=>authorKey(c.username)===authorKey(a.username));
+  const keys=Object.keys(state.accounts||{}).filter(k=>eligible(state.accounts[k]));
+  if(!keys.length){notice='Нет обычных аккаунтов без аватара.';renderGame();return;}
+  generating=true;let count=0;notice='Подбираем аватары…';renderGame();
+  try {
+    if(!await flushWorld())throw new Error('Не удалось сохранить мир перед подбором.');
+    for(let i=0;i<keys.length;i+=20){
+      const accounts=keys.slice(i,i+20).map(k=>state.accounts[k]).filter(eligible).map(a=>({name:a.name,username:a.username,bio:a.bio||'',is_news:!!a.is_news}));
+      if(!accounts.length)continue;
+      const data=await api('/functions/v1/generate-feed',{method:'POST',body:JSON.stringify({...storyContext(),mode:'avatar_selection',accounts})});
+      if(!Array.isArray(data.avatars))throw new Error('Функция не поддерживает подбор аватаров. Обнови generate-feed.');
+      if(activeWorld?.id!==worldId)return;
+      const requested=new Set(accounts.map(a=>authorKey(a.username)));
+      for(const choice of data.avatars){const key=authorKey(choice?.username),a=state.accounts?.[key];if(requested.has(key) && eligible(a) && (choice.avatar_id===null || (typeof choice.avatar_id==='string' && /^(?:0[1-9]|[1-5][0-9]|6[0-7])$/.test(choice.avatar_id)))){a.avatar_selection_checked=true;if(choice.avatar_id){a.avatar_id=choice.avatar_id;count++;}}}
+      if(!await queueSave())throw new Error('Подбор выполнен, но сохранить мир не удалось.');
+    }
+    notice=`Подобраны аватары для ${count} аккаунтов. Остальные могут остаться без картинки.`;
+  } catch(error){if(activeWorld?.id===worldId)notice=`${error.message} Уже подобрано: ${count}. Можно повторить позже.`;}
+  finally{generating=false;if(activeWorld?.id===worldId)renderGame();}
+}
 async function createWorld(data) {
   const result = await api('/rest/v1/kazahstagram_worlds?select=id,title,data,updated_at', {method:'POST', headers:{Prefer:'return=representation'}, body:JSON.stringify({title:data.world,data})});
   if (!Array.isArray(result) || !result[0]) throw new Error('Не удалось создать мир.');
@@ -636,6 +659,8 @@ function prepareComments(items) {
   for (const c of items || []) { const followers = Math.max(Number((state.accounts || {})[authorKey(c.username)]?.followers) || 0, Number(c.followers) || 0); if (!c.isUser && (!Number.isFinite(c.likes) || (c.likes === 0 && followers >= 100))) c.likes = Math.min(10000000,Math.round(followers * .012)); }
 }
 function prepareWorld() {
+  // Remove only confirmed AI-generated impersonations; never touch player posts.
+  if (Array.isArray(state.feed) && authorKey(state.username)) state.feed=state.feed.filter(p=>p.isUser || p.generated!==true || authorKey(p.username)!==authorKey(state.username));
   if (!Array.isArray(state.currentGoalIds)) {
     const all = state.storyGoals || [], done = all.filter(g=>g.completed), active = all.filter(g=>!g.completed);
     const completedInBatch = done.length % 5;
@@ -718,7 +743,7 @@ function renderGame() {
     const items = state.notifications || [];
     html = header('Уведомления','Важное в твоём мире.') + `<div class="notifications-panel"><div class="notifications-title">✦ &nbsp; ЧТО ПРОИЗОШЛО <button class="quiet-button" id="mark-all-read" ${unreadCount ? '' : 'disabled'}>Прочитать всё ✓</button></div>${items.length ? items.map(n=>`<div class="notification-row ${n.read ? '' : 'unread'}"><span class="notification-symbol">${n.type === 'follow' ? '＋' : n.type === 'like' ? '♥' : n.type === 'message' ? '✉' : '@'}</span><span>${mentionText(n.text)} <button class="quiet-button" data-notification="${esc(n.id)}">Открыть ↗</button></span></div>`).join('') : '<p>Пока новых уведомлений нет.</p>'}</div>`;
   }
-  else html = header('Профиль','Персонаж, с которого всё началось.') + `<div class="panel profile-card"><div class="pc-cover"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i></div><div class="avatar profile-avatar own">${avatar()}</div><h3>${esc(state.name)}</h3><div class="status">${mentionText('@'+state.username)}</div><div class="pc-stats"><div><b>${Number(state.followers)||0}</b><span>подписчиков</span></div><div><b>${Object.values(state.accounts || {}).filter(a=>a.playerFollows).length}</b><span>подписок</span></div><div><b>${knownCharacters().length}</b><span>героев</span></div><div><b>${completedGoals()}</b><span>целей</span></div></div><p class="profile-bio">${mentionText(state.profileBio || 'Здесь будет описание твоего профиля.')}</p><div class="profile-detail"><strong>ПОДПИСКИ · ${Object.values(state.accounts || {}).filter(a=>a.playerFollows).length}</strong>${Object.values(state.accounts || {}).filter(a=>a.playerFollows).map(a=>`<p><button class="author-link" data-account="${esc(a.username)}">${esc(a.name)}</button> · ${mentionText('@'+a.username)}${newsBadge(a.username)}</p>`).join('') || '<p>Ты пока ни на кого не подписан.</p>'}</div><div class="profile-detail"><strong>ОТНОШЕНИЯ</strong>${knownCharacters().length ? knownCharacters().map(c=>`<p>${esc(c.name)} · ${mentionText('@'+c.username)} <b>${Math.max(-100,Math.min(100,Number(c.relationship)||0))}</b></p>`).join('') : '<p>Пока нет знакомых персонажей.</p>'}</div><div class="profile-detail"><strong>О ПЕРСОНАЖЕ</strong><p class="profile-bio">${mentionText(state.bio || 'История персонажа ещё не написана.')}</p></div><button class="primary" id="open-setup">Изменить профиль и мир ↗</button><button class="reset profile-reset" id="profile-worlds">← &nbsp; Мои миры</button></div><div class="profile-tabs"><button data-profile-tab="posts" class="${profileTab === 'posts' ? 'active' : ''}">Посты</button><button data-profile-tab="saved" class="${profileTab === 'saved' ? 'active' : ''}">Сохранения</button></div>${profileTab === 'posts' ? ((state.feed || []).filter(p=>p.isUser).map(p=>post(p)).join('') || '<div class="panel">Ты ещё не публиковал посты.</div>') : savedItems()}`;
+  else html = header('Профиль','Персонаж, с которого всё началось.') + `<div class="panel profile-card"><div class="pc-cover"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i></div><div class="avatar profile-avatar own">${avatar()}</div><h3>${esc(state.name)}</h3><div class="status">${mentionText('@'+state.username)}</div><div class="pc-stats"><div><b>${Number(state.followers)||0}</b><span>подписчиков</span></div><div><b>${Object.values(state.accounts || {}).filter(a=>a.playerFollows).length}</b><span>подписок</span></div><div><b>${knownCharacters().length}</b><span>героев</span></div><div><b>${completedGoals()}</b><span>целей</span></div></div><p class="profile-bio">${mentionText(state.profileBio || 'Здесь будет описание твоего профиля.')}</p><div class="profile-detail"><strong>ПОДПИСКИ · ${Object.values(state.accounts || {}).filter(a=>a.playerFollows).length}</strong>${Object.values(state.accounts || {}).filter(a=>a.playerFollows).map(a=>`<p><button class="author-link" data-account="${esc(a.username)}">${esc(a.name)}</button> · ${mentionText('@'+a.username)}${newsBadge(a.username)}</p>`).join('') || '<p>Ты пока ни на кого не подписан.</p>'}</div><div class="profile-detail"><strong>ОТНОШЕНИЯ</strong>${knownCharacters().length ? knownCharacters().map(c=>`<p>${esc(c.name)} · ${mentionText('@'+c.username)} <b>${Math.max(-100,Math.min(100,Number(c.relationship)||0))}</b></p>`).join('') : '<p>Пока нет знакомых персонажей.</p>'}</div><div class="profile-detail"><strong>О ПЕРСОНАЖЕ</strong><p class="profile-bio">${mentionText(state.bio || 'История персонажа ещё не написана.')}</p></div><button class="quiet-button" id="assign-avatars" ${generating ? 'disabled' : ''}>Подобрать аватары существующим аккаунтам ✨</button><p class="form-hint">Только обычным аккаунтам без картинки; главные персонажи и твои загрузки не изменятся. Может потребоваться несколько запросов.</p>${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}<button class="primary" id="open-setup">Изменить профиль и мир ↗</button><button class="reset profile-reset" id="profile-worlds">← &nbsp; Мои миры</button></div><div class="profile-tabs"><button data-profile-tab="posts" class="${profileTab === 'posts' ? 'active' : ''}">Посты</button><button data-profile-tab="saved" class="${profileTab === 'saved' ? 'active' : ''}">Сохранения</button></div>${profileTab === 'posts' ? ((state.feed || []).filter(p=>p.isUser).map(p=>post(p)).join('') || '<div class="panel">Ты ещё не публиковал посты.</div>') : savedItems()}`;
   $('#main').innerHTML = `<div class="sync-line ${saveFailed ? 'sync-error' : ''}" id="sync-status" role="status">${esc(syncNotice)}</div><button class="retry-save" id="retry-save" ${saveFailed ? '' : 'hidden'}>Повторить сохранение ↻</button><button class="retry-save" id="download-backup" ${saveFailed ? '' : 'hidden'}>Скачать копию мира ↓</button>` + (followerNotice ? `<div class="follower-notice" role="status">✦ ${esc(followerNotice)} <button id="dismiss-followers" aria-label="Закрыть">×</button></div>` : '') + (view !== 'feed' && notice ? `<p class="notice" role="status">${esc(notice)}</p>` : '') + html;
   for (const [id,value] of Object.entries(drafts)) { const el=$('#'+id); if (el) el.value=value; }
   if (focused && $('#'+focused.id)) { const el=$('#'+focused.id); el.focus({preventScroll:true}); el.setSelectionRange(focused.start,focused.end); }
@@ -766,6 +791,7 @@ function renderGame() {
   $('#retry-comment')?.addEventListener('click', () => { actionLoading='retry-comment'; actionError=''; continueComments(selectedPostId); });
   $('#retry-save')?.addEventListener('click', () => queueSave());
   $('#download-backup')?.addEventListener('click', downloadBackup);
+  $('#assign-avatars')?.addEventListener('click',assignExistingAvatars);
   $('#open-setup')?.addEventListener('click', () => openSetup(false));
   $('#profile-worlds')?.addEventListener('click', backToWorlds);
   $('#publish')?.addEventListener('click', async () => { const text = $('#post-input').value.trim(); if (!text) return $('#post-input').focus(); if (state.pendingReaction) { notice = 'Сначала повтори предыдущий запрос или оставь его без ответа.'; renderGame(); return; } const pending = {id:crypto.randomUUID(),mode:'post',...storyContext(),text}; state.feed = [{id:crypto.randomUUID(),name:state.name,username:state.username,text,isUser:true,replyTo:replyToPost,comment_count:5 + Math.floor(Math.random()*8)}, ...(state.feed || [])]; pending.postId = state.feed[0].id; state.pendingReaction = pending; $('#post-input').value=''; actionLoading='publish'; actionError=''; replyToPost = null; notice = 'Публикация сохранена; ждём реакцию мира.'; renderGame(); if (await queueSave()) generateReaction(pending); else { actionLoading=''; actionError='publish'; notice = 'Пост ещё не сохранён. Повтори запрос после восстановления связи.'; renderGame(); } });
@@ -915,6 +941,7 @@ async function generateReaction(pending) {
   try {
     const data = await api('/functions/v1/generate-feed',{method:'POST',body:JSON.stringify({...pending,...storyContext(),text:pending.text,mode:pending.mode || 'post'})});
     if (!Array.isArray(data.posts)) throw new Error('Нейросеть вернула некорректный ответ.');
+    data.posts=data.posts.filter(p=>authorKey(p.username)!==authorKey(state.username));if(!data.posts.length)throw new Error('Нейросеть не создала подходящих постов.');
     if (activeWorld?.id === worldId && state.pendingReaction?.id === pending.id) { registerAccounts(data.posts); rememberPosts(data.posts); state.feed = [...data.posts.map(p=>({...p,id:crypto.randomUUID()})), ...(state.feed || [])];
       const known = knownCharacters();
       if (Array.isArray(data.relationship_changes)) data.relationship_changes.slice(0,20).forEach(change => { const c = known.find(x => x.username.toLowerCase() === String(change.username || '').toLowerCase()); if (c) { const n = Number(change.delta); c.relationship = Math.max(-100,Math.min(100,(Number(c.relationship)||0)+(Number.isFinite(n) ? Math.max(-5,Math.min(5,Math.round(n))) : 0))); } });
@@ -944,6 +971,7 @@ async function runStory(mode) {
     if (activeWorld?.id !== id) return;
     if (mode === 'start') {
       if (!Array.isArray(data.posts)) throw new Error('Ответ нейросети не подходит для создания мира. Проверь, что функция обновлена.');
+      data.posts=data.posts.filter(p=>authorKey(p.username)!==authorKey(state.username));if(!data.posts.length)throw new Error('Нейросеть не создала подходящих постов.');
       registerAccounts(data.posts); rememberPosts(data.posts); state.feed = [...data.posts.map(p=>({...p,id:crypto.randomUUID()})), ...(state.feed || [])]; if (!(state.characters || []).length && Array.isArray(data.characters) && data.characters[0]) { state.characters = [{...data.characters[0],id:crypto.randomUUID(),relationship:0,createdByPlayer:true,starter:true}]; accountFor(data.characters[0].name,data.characters[0].username,data.characters[0].description); } notice = 'Мир ожил! Сюжетные цели можно создать в разделе «Цели».';
     } else { if (!data.event?.title || !data.event?.description) throw new Error('Не удалось составить событие. Проверь, что функция обновлена.'); state.currentEvent = data.event; notice = 'Новое событие готово.'; }
     if (!await queueSave()) notice = 'Ответ получен, но изменения ещё не сохранены в облаке. Проверь состояние сохранения.';
