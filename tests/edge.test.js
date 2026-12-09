@@ -72,7 +72,7 @@ test('social events are restricted to known accounts',async()=>{
 });
 
 test('news channels have explicit badges and a fallback for old worlds',async()=>{
- providerOutput={posts:[{name:'A',username:'a',text:'Hi'}]};let r=await (await invoke({...base,mode:'post',text:'Hello'})).json();assert.ok(r.posts.some(p=>p.is_news && p.username==='world_news'));
+ providerOutput={posts:[{name:'A',username:'a',text:'Hi'}]};let r=await (await invoke({...base,mode:'start'})).json();assert.ok(r.posts.some(p=>p.is_news && p.username==='world_news'));
  providerOutput={posts:[{name:'Газета',username:'gazeta',text:'Новость',is_news:true}]};r=await (await invoke({...base,mode:'start'})).json();assert.equal(r.posts.length,1);assert.equal(r.posts[0].is_news,true);
 });
 
@@ -116,4 +116,23 @@ test('a post author actually named player is not rewritten to the reader',async(
 
 test('AI gets bounded recent world history and can distinguish human and bot accounts',async()=>{
  providerOutput={posts:[{name:'B',username:'b',text:'Пост'}]};const recent=Array.from({length:20},(_,i)=>({name:'Автор',username:'u'+i,text:'Сюжет '+i}));const response=await invoke({...base,mode:'post',username:'aliya',text:'Мой пост',recent,accounts:[{name:'Боб',username:'bob',is_player:true},{name:'Мира',username:'mira',is_player:false}]});assert.equal(response.status,200);assert.match(lastPrompt,/"username":"u15"/);assert.doesNotMatch(lastPrompt,/"username":"u16"/);assert.match(lastPrompt,/"username":"bob"[^}]*"is_player":true/);assert.match(lastPrompt,/"username":"mira"[^}]*"is_player":false/);assert.match(lastPrompt,/не создавай посты от их имени/);
+});
+
+test('news is not forced to the top and no generic channel is created after a post',async()=>{
+ providerOutput={posts:[{name:'Новости',username:'news',text:'Объявление',is_news:true},{name:'Мира',username:'mira',text:'Привет'},{name:'Друг',username:'other',text:'Дела'}]};for(let i=0;i<10;i++){const r=await (await invoke({...base,mode:'post',text:'Привет'})).json();assert.equal(r.posts.length,3);assert.equal(r.posts[0].is_news,false);assert.ok(r.posts.some(p=>p.username==='news'));}
+ providerOutput={posts:[{name:'A',username:'a',text:'Обычный пост'}]};const r=await (await invoke({...base,mode:'post',text:'Привет'})).json();assert.equal(r.posts.length,1);assert.equal(r.posts[0].is_news,false);
+});
+test('generated usernames reuse only unambiguous matching AI accounts',async()=>{
+ providerOutput={posts:[{name:'Мира',username:'mira_1',text:'Мой пост'},{name:'Друг',username:'drugg',text:'Привет @mira_1'}]};let r=await (await invoke({...base,mode:'post',text:'hi',accounts:[{name:'Мира',username:'mira',bio:'Автор'}]})).json();assert.equal(r.posts[0].username,'mira');assert.match(r.posts[1].text,/@mira\b/);
+ providerOutput={posts:[{name:'Мира',username:'mira_1',text:'Один'},{name:'Мира',username:'mira',text:'Другой'}]};r=await (await invoke({...base,mode:'post',text:'hi',accounts:[{name:'Мира',username:'mira'},{name:'Мира',username:'mira_1'}]})).json();assert.deepEqual(r.posts.map(p=>p.username),['mira_1','mira']);
+ providerOutput={posts:[{name:'Мира',username:'mira_1',text:'Один'}]};r=await (await invoke({...base,mode:'post',text:'hi',accounts:[{name:'Мира',username:'mira',is_player:true}]})).json();assert.equal(r.posts[0].username,'mira_1');
+ providerOutput={comments:[{name:'Мира',username:'mira_1',text:'Привет'}]};r=await (await invoke({...base,mode:'comments',text:'Пост',accounts:[{name:'Мира',username:'mira'}]})).json();assert.equal(r.comments[0].username,'mira');
+});
+test('feed instructions discourage conversational mentions while retaining reactions',async()=>{
+ providerOutput={posts:[{name:'A',username:'aa',text:'История'}]};await invoke({...base,mode:'post',text:'Пост игрока'});assert.match(lastPrompt,/публичный пост для своей аудитории/);assert.match(lastPrompt,/не обращайся к игроку на «ты»/);assert.match(lastPrompt,/несколько разных аккаунтов по существу реагируют/);assert.match(lastPrompt,/не добавляй цифры/);
+});
+
+test('new batch aliases are reconciled, while ambiguous identical names stay separate',async()=>{
+ providerOutput={posts:[{name:'Мира',username:'mira',text:'Первый'},{name:'Мира',username:'mira_2',text:'Второй'}]};let r=await (await invoke({...base,mode:'post',text:'Пост'})).json();assert.deepEqual(r.posts.map(p=>p.username),['mira','mira']);
+ providerOutput={posts:[{name:'Мира',username:'mira_2',text:'Третий'}]};r=await (await invoke({...base,mode:'post',text:'Пост',accounts:[{name:'Мира',username:'mira'},{name:'Мира',username:'other_mira'}]})).json();assert.equal(r.posts[0].username,'mira_2');
 });
