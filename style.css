@@ -802,3 +802,8 @@ dialog form{padding:32px}
 .shared-layout #shared-comments{margin:12px 0 20px}
 .shared-invite{margin:14px 0;color:var(--ink-2);font-size:13px}.shared-invite summary{cursor:pointer;color:var(--violet);font-weight:700}.shared-invite p{overflow-wrap:anywhere;font-weight:800}.shared-invite small{color:var(--muted)}
 #shared-world-edit-fields label{display:block;margin-top:16px}
+/* Keep the report control on the first line without squeezing long names. */
+.comment-header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.comment-header>.author-link{min-width:0;overflow-wrap:anywhere;text-align:left}
+.comment-header>span{grid-column:1;min-width:0;overflow-wrap:anywhere}
+.comment-header>.report-menu{grid-column:2;grid-row:1 / 3}

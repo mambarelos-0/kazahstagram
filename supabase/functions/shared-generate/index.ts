@@ -90,10 +90,22 @@ Deno.serve(async (req:Request)=>{
      attempt='';if(result?.status!=='done')return reply(502,{error:'Сохранение не подтверждено. Повтори запрос.'});return reply(200,{status:'done'});
    }
    if(data.task != null && data.task!=='feed')return reply(400,{error:'Неверный тип запроса.'});
+   let action=context.own_action || '', fromEvent=false;
+   if(data.event_id!=null){
+     if(!uuid(data.event_id)||data.event_id!==client)return reply(400,{error:'Неверный идентификатор события.'});
+     const eventRes=await fetch(`${url}/rest/v1/rpc/kazahstagram_shared_events`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({p_world_id:world})});
+     const events=await eventRes.json();const event=Array.isArray(events)?events.find((e:any)=>e.id===data.event_id):null;
+     if(!eventRes.ok||!event?.published||!event?.answer)return reply(403,{error:'Сначала опубликуй ответ на событие.'});
+     action=String(event.answer).slice(0,1800);fromEvent=true;
+   }
+   const charsRes=await fetch(`${url}/rest/v1/rpc/kazahstagram_shared_ai_characters_list`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({p_world_id:world})});
+   if(!charsRes.ok)throw Error('Не удалось загрузить персонажей.');const characters=await charsRes.json();if(!Array.isArray(characters))throw Error('Не удалось загрузить персонажей.');
+   // Vary the visible candidates without altering the stored chronological feed.
+   if(Array.isArray(context.accounts))context.accounts.sort(()=>Math.random()-.5);
    const claim=await serviceRpc('kazahstagram_shared_ai_claim',params);
    if(claim?.error)return reply(403,{error:claim.error});if(claim?.status==='done')return reply(200,{status:'done'});if(claim?.status==='processing')return reply(409,{error:'Генерация ещё выполняется. Попробуй повторить через полторы минуты.'});
    if(claim?.status!=='claimed'||!uuid(claim.attempt_id))throw new Error('Не удалось начать генерацию.');attempt=claim.attempt_id;
-   const generated=await fetch(`${url}/functions/v1/generate-feed`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({...context,mode:context.own_action?'post':'start',text:context.own_action || ''})});
+   const generated=await fetch(`${url}/functions/v1/generate-feed`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({...context,characters,mode:action?'post':'start',text:action,fromEvent})});
    const output=await generated.json();if(!generated.ok || !Array.isArray(output.posts)){
      await serviceRpc('kazahstagram_shared_ai_fail',{...params,p_attempt_id:attempt});attempt='';
      return reply(generated.status===429?429:502,{error:typeof output?.error==='string'?output.error:'Не удалось создать посты.'});
