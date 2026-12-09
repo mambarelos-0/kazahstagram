@@ -175,3 +175,6 @@ test('chat prompt excludes post schema and rejects serialized post data',async()
 test('event memory is bounded and passed to the model as story context',async()=>{
  providerOutput={reply:'Помню.'};const res=await invoke({...base,mode:'chat',text:'Привет',story_memory:['Старое решение: помог другу',...Array.from({length:10},()=> 'x'.repeat(500))]});assert.equal(res.status,200);assert.match(lastPrompt,/Старое решение: помог другу/);const ctx=JSON.parse(lastPrompt.split('Контекст: ')[1]);assert.equal(ctx.story_memory.length,8);assert.equal(ctx.story_memory[1].length,350);
 });
+test('private automatic goal evaluation uses saved activity and only known incomplete goals',async()=>{
+ providerOutput={goal_updates:[{id:'g',completed:true,reason:'Комментарий оставлен'},{id:'fake',completed:true},{id:'done',completed:true}]};const response=await invoke({...base,mode:'goal_progress',goal_activity:['Мой комментарий: спасибо'],goals:[{id:'g',title:'Комментарий',description:'Оставь комментарий'},{id:'done',title:'Готово',description:'Уже сделано',completed:true}]});assert.equal(response.status,200);assert.deepEqual((await response.json()).goal_updates.map(x=>x.id),['g']);assert.match(lastPrompt,/Мой комментарий/);
+});
