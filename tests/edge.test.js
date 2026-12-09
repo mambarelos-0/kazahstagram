@@ -152,3 +152,7 @@ test('reaction prompt distinguishes events from ordinary posts',async()=>{
 test('bulk avatar selection accepts only valid selections for requested non-human non-main accounts',async()=>{
  providerOutput={avatars:[{username:'CAT',avatar_id:'05'},{username:'cat',avatar_id:'06'},{username:'hero',avatar_id:'02'},{username:'human',avatar_id:'03'},{username:'aliya',avatar_id:'04'},{username:'unknown',avatar_id:'01'},{username:'bad',avatar_id:'../x'}]};const r=await (await invoke({...base,mode:'avatar_selection',username:'aliya',accounts:[{name:'Кошка',username:'cat'},{name:'Герой',username:'hero'},{name:'Игрок',username:'human',is_player:true},{name:'Я',username:'aliya'},{name:'Бот',username:'bad'}],characters:[{name:'Герой',username:'hero'}]})).json();assert.deepEqual(r.avatars,[{username:'cat',avatar_id:'05'}]);assert.match(lastPrompt,/Для каждого аккаунта из accounts/);
 });
+test('event prompt sometimes includes relationship dilemmas, outcome only changes known characters',async()=>{
+ providerOutput={event:{title:'Случай',description:'Описание'}};await invoke({...base,mode:'event'});assert.match(lastPrompt,/Лишь иногда предлагай личную ситуацию/);assert.match(lastPrompt,/Не превращай каждое событие в конфликт/);
+ providerOutput={relationship_changes:[{username:'mira',delta:20},{username:'MIRA',delta:2},{username:'unknown',delta:-4}]};const r=await (await invoke({...base,mode:'event_outcome',text:'Я помог',event:'Ситуация',characters:[{name:'Мира',username:'mira'}]})).json();assert.deepEqual(r.relationship_changes,[{username:'mira',delta:5}]);
+});

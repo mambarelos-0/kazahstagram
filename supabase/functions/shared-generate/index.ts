@@ -9,7 +9,7 @@ Deno.serve(async (req:Request)=>{
  const url=Deno.env.get('SUPABASE_URL'),anon=Deno.env.get('SUPABASE_ANON_KEY'),service=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
  if(!url||!anon||!service)return reply(503,{error:'Сервер не настроен.'});
  const authorization=req.headers.get('Authorization')||'';if(!/^Bearer [\w.-]+$/.test(authorization))return reply(401,{error:'Войди в аккаунт.'});
- let actor='', world='', client='', attempt='', postId='', responseComment='', goalTask=false, commentTask=false;
+ let actor='', world='', client='', attempt='', postId='', responseComment='', eventJob='', goalTask=false, commentTask=false;
  const serviceRpc=async(name:string,body:unknown)=>{const r=await fetch(`${url}/rest/v1/rpc/${name}`,{method:'POST',headers:{apikey:service,Authorization:`Bearer ${service}`,'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error('Не удалось сохранить результат нейросети.');return r.status===204?null:r.json();};
  try{
    const userRes=await fetch(`${url}/auth/v1/user`,{headers:{apikey:anon,Authorization:authorization}});if(!userRes.ok)return reply(401,{error:'Вход истёк.'});
@@ -20,6 +20,17 @@ Deno.serve(async (req:Request)=>{
    const ctxRes=await fetch(`${url}/rest/v1/rpc/kazahstagram_shared_ai_context`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({p_world_id:world})});
    if(!ctxRes.ok)return reply(503,{error:'Не удалось проверить общий мир.'});const context=await ctxRes.json();if(context?.error)return reply(403,{error:context.error});
    const params={p_world_id:world,p_actor_id:actor,p_client_id:client};
+   if(data.task==='event_outcome'){
+     if(!uuid(data.event_id))return reply(400,{error:'Неверное событие.'});eventJob=data.event_id;
+     const eventParams={p_world_id:world,p_event_id:eventJob,p_actor_id:actor};const job=await serviceRpc('kazahstagram_shared_event_relationship_claim',eventParams);
+     if(job?.error)return reply(403,{error:job.error});if(job?.status==='done')return reply(200,{status:'done'});if(job?.status==='processing')return reply(409,{error:'Оценка отношений уже выполняется. Попробуй позже.'});
+     if(job?.status!=='claimed'||!uuid(job.attempt_id))throw Error('Не удалось оценить отношения.');attempt=job.attempt_id;
+     const charsRes=await fetch(`${url}/rest/v1/rpc/kazahstagram_shared_ai_characters_list`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({p_world_id:world})});
+     if(!charsRes.ok)throw Error('Не удалось загрузить персонажей.');const characters=await charsRes.json();if(!Array.isArray(characters))throw Error('Не удалось загрузить персонажей.');
+     let changes=[];
+     if(characters.length){const generated=await fetch(`${url}/functions/v1/generate-feed`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({...context,mode:'event_outcome',characters,event:`${String(job.title).slice(0,100)}: ${String(job.description).slice(0,570)}`,text:String(job.answer).slice(0,1800)})});const output=await generated.json();if(!generated.ok||!Array.isArray(output.relationship_changes)){await serviceRpc('kazahstagram_shared_event_relationship_fail',{...eventParams,p_attempt_id:attempt});attempt='';return reply(generated.status===429?429:502,{error:typeof output?.error==='string'?output.error:'Не удалось оценить отношения.'});}changes=output.relationship_changes;}
+     const result=await serviceRpc('kazahstagram_shared_event_relationship_finish',{...eventParams,p_attempt_id:attempt,p_changes:changes});if(result?.status!=='done'){await serviceRpc('kazahstagram_shared_event_relationship_fail',{...eventParams,p_attempt_id:attempt});attempt='';return reply(502,{error:result?.error||'Не удалось сохранить отношения.'});}attempt='';return reply(200,{status:'done'});
+   }
    if(data.task==='avatars'){
      const r=await fetch(`${url}/rest/v1/rpc/kazahstagram_shared_avatar_candidates`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({p_world_id:world})});
      if(!r.ok)return reply(503,{error:'Не удалось загрузить аккаунты.'});const candidates=await r.json();if(!Array.isArray(candidates))return reply(403,{error:candidates?.error||'Мир недоступен.'});
@@ -90,7 +101,7 @@ Deno.serve(async (req:Request)=>{
    const result=await serviceRpc('kazahstagram_shared_ai_finish',{...params,p_attempt_id:attempt,p_posts:output.posts});attempt='';
    if(result?.error)return reply(502,{error:result.error});if(result?.status!=='done')return reply(502,{error:'Сохранение не подтверждено. Повтори запрос.'});return reply(200,{status:'done'});
  }catch(e){
-   if(attempt)try{if(responseComment)await serviceRpc('kazahstagram_shared_comment_response_fail',{p_world_id:world,p_comment_id:responseComment,p_actor_id:actor,p_attempt_id:attempt});else if(commentTask)await serviceRpc('kazahstagram_shared_comment_ai_fail',{p_world_id:world,p_post_id:postId,p_actor_id:actor,p_attempt_id:attempt});else await serviceRpc(goalTask?'kazahstagram_shared_goal_fail':'kazahstagram_shared_ai_fail',{p_world_id:world,p_actor_id:actor,p_client_id:client,p_attempt_id:attempt});}catch{}
+   if(attempt)try{if(eventJob)await serviceRpc('kazahstagram_shared_event_relationship_fail',{p_world_id:world,p_event_id:eventJob,p_actor_id:actor,p_attempt_id:attempt});else if(responseComment)await serviceRpc('kazahstagram_shared_comment_response_fail',{p_world_id:world,p_comment_id:responseComment,p_actor_id:actor,p_attempt_id:attempt});else if(commentTask)await serviceRpc('kazahstagram_shared_comment_ai_fail',{p_world_id:world,p_post_id:postId,p_actor_id:actor,p_attempt_id:attempt});else await serviceRpc(goalTask?'kazahstagram_shared_goal_fail':'kazahstagram_shared_ai_fail',{p_world_id:world,p_actor_id:actor,p_client_id:client,p_attempt_id:attempt});}catch{}
    console.error('Shared generation failed');return reply(502,{error:'Не удалось завершить генерацию. Повтори запрос: уже сохранённые посты не продублируются.'});
  }
 });
