@@ -5,3 +5,6 @@ verify_jwt = false
 
 [functions.shared-generate]
 verify_jwt = false
+
+[functions.post-image]
+verify_jwt = false
