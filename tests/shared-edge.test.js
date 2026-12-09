@@ -6,6 +6,8 @@ require('../supabase/functions/shared-generate/index.ts');
 global.fetch=async(url,opt={})=>{const data=opt.body?JSON.parse(opt.body):null;requests.push({url,data,headers:opt.headers});
  if(url.endsWith('/auth/v1/user'))return mode==='unauthorized'?new Response(null,{status:401}):Response.json({id:actor,is_anonymous:false});
  if(url.endsWith('/kazahstagram_shared_ai_context'))return Response.json(mode==='outsider'?{error:'Мир недоступен.'}:{name:'Алия',username:'aliya',bio:'звезда',world:'Мир',scenario:'История',own_action:'Недавний пост',recent:[],accounts:[]});
+ if(url.endsWith('/kazahstagram_shared_avatar_candidates'))return Response.json(mode==='empty'?[]:[{name:'Кот',username:'cat',bio:'Кошка'}]);
+ if(url.endsWith('/kazahstagram_shared_avatar_finish'))return Response.json({status:'done',processed:data.p_avatars.length});
  if(url.endsWith('/kazahstagram_shared_events'))return Response.json([{title:'Тайна',answer:'Нашла ключ'}]);
  if(url.endsWith('/kazahstagram_shared_ai_characters_list'))return Response.json([{name:'Мира',username:'mira',description:'Подруга',personality:'Добрая'}]);
  if(url.endsWith('/kazahstagram_shared_comment_response_claim'))return Response.json(mode==='done'?{status:'done'}:mode==='outsiderComment'?{error:'Комментарий недоступен.'}:{status:'claimed',attempt_id:attempt,post_id:client,text:'Мой комментарий'});
@@ -21,7 +23,7 @@ global.fetch=async(url,opt={})=>{const data=opt.body?JSON.parse(opt.body):null;r
  if(url.endsWith('/kazahstagram_shared_goal_finish'))return Response.json({status:'done'});
  if(url.endsWith('/kazahstagram_shared_goal_fail'))return new Response(null,{status:204});
  if(url.endsWith('/kazahstagram_shared_ai_claim'))return Response.json(mode==='done'?{status:'done'}:mode==='running'?{status:'processing'}:{status:'claimed',attempt_id:attempt});
- if(url.endsWith('/functions/v1/generate-feed'))return mode==='quota'?Response.json({error:'Лимит'},{status:429}):Response.json((data.mode==='comments'||data.mode==='comment_reply')?{comments:[{name:'Бот',username:'bot',text:'Привет'}]}:data.mode==='goals'?{goals:[{title:'Цель',description:'Условие'}]}:data.mode==='goal_check'?{completed:true,reason:'Доказано'}:{posts:[{name:'Бот',username:'bot',text:'Пост'}]});
+ if(url.endsWith('/functions/v1/generate-feed'))return mode==='quota'?Response.json({error:'Лимит'},{status:429}):Response.json(data.mode==='avatar_selection'?{avatars:[{username:'cat',avatar_id:'05'},{username:'forged',avatar_id:'01'}]}:(data.mode==='comments'||data.mode==='comment_reply')?{comments:[{name:'Бот',username:'bot',text:'Привет'}]}:data.mode==='goals'?{goals:[{title:'Цель',description:'Условие'}]}:data.mode==='goal_check'?{completed:true,reason:'Доказано'}:{posts:[{name:'Бот',username:'bot',text:'Пост'}]});
  if(url.endsWith('/kazahstagram_shared_ai_finish'))return Response.json({status:'done'});
  if(url.endsWith('/kazahstagram_shared_ai_fail'))return new Response(null,{status:204});throw Error('Unexpected network '+url);
 };
@@ -50,4 +52,8 @@ test('comments generation uses server post, avoids repeats and saves via service
 
 test('shared comment replies use server comment and cannot be regenerated or requested by another player',async()=>{
  mode='ok';assert.equal((await run({world_id:world,client_id:client,task:'comment_reply',comment_id:attempt,text:'FAKE'})).status,200);const generated=requests.find(r=>r.url.endsWith('generate-feed'));assert.equal(generated.data.mode,'comment_reply');assert.match(generated.data.text,/Мой комментарий/);assert.equal(generated.data.text.includes('FAKE'),false);assert.equal(generated.data.post_author.username,'mira');assert.equal(requests.find(r=>r.url.endsWith('shared_comment_response_finish')).headers.Authorization,'Bearer service');mode='done';assert.equal((await run({world_id:world,client_id:client,task:'comment_reply',comment_id:attempt})).status,200);assert.equal(requests.some(r=>r.url.endsWith('generate-feed')),false);mode='outsiderComment';assert.equal((await run({world_id:world,client_id:client,task:'comment_reply',comment_id:attempt})).status,403);mode='quota';assert.equal((await run({world_id:world,client_id:client,task:'comment_reply',comment_id:attempt})).status,429);assert.ok(requests.some(r=>r.url.endsWith('shared_comment_response_fail')));
+});
+test('shared avatar backfill uses server candidates and service-only save',async()=>{
+ mode='ok';let res=await run({world_id:world,client_id:client,task:'avatars',accounts:[{name:'FAKE',username:'forged'}]});assert.equal(res.status,200);let generated=requests.find(r=>r.url.endsWith('generate-feed'));assert.equal(generated.data.mode,'avatar_selection');assert.deepEqual(generated.data.accounts.map(a=>a.username),['cat']);const finish=requests.find(r=>r.url.endsWith('shared_avatar_finish'));assert.equal(finish.headers.Authorization,'Bearer service');assert.deepEqual(finish.data.p_avatars,[{username:'cat',avatar_id:'05'}]);
+ mode='empty';res=await run({world_id:world,client_id:client,task:'avatars'});assert.equal((await res.json()).processed,0);assert.equal(requests.some(r=>r.url.endsWith('generate-feed')),false);mode='outsider';assert.equal((await run({world_id:world,client_id:client,task:'avatars'})).status,403);
 });

@@ -20,6 +20,16 @@ Deno.serve(async (req:Request)=>{
    const ctxRes=await fetch(`${url}/rest/v1/rpc/kazahstagram_shared_ai_context`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({p_world_id:world})});
    if(!ctxRes.ok)return reply(503,{error:'Не удалось проверить общий мир.'});const context=await ctxRes.json();if(context?.error)return reply(403,{error:context.error});
    const params={p_world_id:world,p_actor_id:actor,p_client_id:client};
+   if(data.task==='avatars'){
+     const r=await fetch(`${url}/rest/v1/rpc/kazahstagram_shared_avatar_candidates`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({p_world_id:world})});
+     if(!r.ok)return reply(503,{error:'Не удалось загрузить аккаунты.'});const candidates=await r.json();if(!Array.isArray(candidates))return reply(403,{error:candidates?.error||'Мир недоступен.'});
+     if(!candidates.length)return reply(200,{status:'done',processed:0,remaining:false});
+     const generated=await fetch(`${url}/functions/v1/generate-feed`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({...context,mode:'avatar_selection',accounts:candidates,characters:[]})});
+     const output=await generated.json();if(!generated.ok||!Array.isArray(output.avatars))return reply(generated.status===429?429:502,{error:typeof output?.error==='string'?output.error:'Не удалось подобрать аватары.'});
+     const allowed=new Set(candidates.map((a:any)=>String(a.username).toLowerCase()));const choices=output.avatars.filter((a:any)=>allowed.has(String(a?.username||'').toLowerCase()));
+     const result=await serviceRpc('kazahstagram_shared_avatar_finish',{p_world_id:world,p_actor_id:actor,p_avatars:choices});if(result?.status!=='done')return reply(502,{error:result?.error||'Не удалось сохранить аватары.'});
+     return reply(200,{status:'done',processed:result.processed,remaining:candidates.length===20 || choices.length<candidates.length});
+   }
    if(data.task==='comments'){
      commentTask=true;if(!uuid(data.post_id))return reply(400,{error:'Неверный пост.'});postId=data.post_id;
      const postRes=await fetch(`${url}/rest/v1/rpc/kazahstagram_shared_comment_context`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({p_world_id:world,p_post_id:postId})});
