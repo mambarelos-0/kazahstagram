@@ -105,7 +105,7 @@ test('real player username is passed to Gemini and model placeholder is correcte
 });
 
 test('generation distinguishes independent world stories and the author of a commented post',async()=>{
- providerOutput={posts:[{name:'A',username:'a',text:'Дела города'}]};await invoke({...base,username:'aliya',mode:'post',text:'Мой пост'});assert.match(lastPrompt,/несколько разных аккаунтов по существу реагируют/);assert.match(lastPrompt,/не перефразируй недавние посты/);assert.match(lastPrompt,/не группируй их по шаблону/);assert.doesNotMatch(lastPrompt,/не менее двух третей|Не более трети/);
+ providerOutput={posts:[{name:'A',username:'a',text:'Дела города'}]};await invoke({...base,username:'aliya',mode:'post',text:'Мой пост'});assert.match(lastPrompt,/не менее семи постов/);assert.match(lastPrompt,/только 0–3 поста/);assert.match(lastPrompt,/не перефразируй недавние посты/i);assert.match(lastPrompt,/не группируй их по шаблону/);
  providerOutput={comments:[{name:'B',username:'b',text:'Обсуждаю тему'}]};await invoke({...base,username:'aliya',mode:'comments',text:'Пост @mira: Концерт',post_author:{name:'Мира',username:'mira',is_player:false}});assert.match(lastPrompt,/автор поста, player — читатель/);assert.match(lastPrompt,/"post_author":\{"name":"Мира","username":"mira","is_player":false\}/);
  await invoke({...base,username:'aliya',mode:'comment_reply',text:'Ответ',post_author:{name:'Мира',username:'mira',is_player:false}});assert.match(lastPrompt,/остальные продолжают обсуждать тему поста/);
 });
@@ -129,7 +129,7 @@ test('generated usernames reuse only unambiguous matching AI accounts',async()=>
  providerOutput={comments:[{name:'Мира',username:'mira_1',text:'Привет'}]};r=await (await invoke({...base,mode:'comments',text:'Пост',accounts:[{name:'Мира',username:'mira'}]})).json();assert.equal(r.comments[0].username,'mira');
 });
 test('feed instructions discourage conversational mentions while retaining reactions',async()=>{
- providerOutput={posts:[{name:'A',username:'aa',text:'История'}]};await invoke({...base,mode:'post',text:'Пост игрока'});assert.match(lastPrompt,/публичный пост для своей аудитории/);assert.match(lastPrompt,/не обращайся к игроку на «ты»/);assert.match(lastPrompt,/несколько разных аккаунтов по существу реагируют/);assert.match(lastPrompt,/не добавляй цифры/);
+ providerOutput={posts:[{name:'A',username:'aa',text:'История'}]};await invoke({...base,mode:'post',text:'Пост игрока'});assert.match(lastPrompt,/публичный пост для своей аудитории/);assert.match(lastPrompt,/не обращайся к игроку на «ты»/);assert.match(lastPrompt,/только 0–3 поста/);assert.match(lastPrompt,/не добавляй цифры/);
 });
 
 test('new batch aliases are reconciled, while ambiguous identical names stay separate',async()=>{
