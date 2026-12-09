@@ -58,7 +58,7 @@ function harness() {
 
     throw Error('unexpected '+url);
   };
-  return {w,db,load(){w.eval(script + '\nwindow.testState=()=>state; window.testCredits=()=>promotionCredits(); window.testAccountFor=accountFor; window.testMentionNotifications=mentionNotifications;')}};
+  return {w,db,load(){w.eval(script + '\nwindow.testState=()=>state; window.testCredits=()=>promotionCredits(); window.testAccountFor=accountFor; window.testMentionNotifications=mentionNotifications; window.testRegisterAccounts=registerAccounts; window.testAccountAvatar=accountAvatar; window.testCatalogAvatar=catalogAvatar;')}};
 }
 async function login(w) { w.document.querySelector('#landing-login').click();const f=w.document.querySelector('#login-form'); f.elements.email.value='test@example.com';f.elements.password.value='pw'; f.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true})); await tick(); }
 test('on-demand comments, story goals, character rewards, chat and events', async () => {
@@ -311,4 +311,12 @@ test('private shared AI chat saves and displays its delayed follow-up',async()=>
 
 test('shared comment automatically requests AI responses and offers safe retry',async()=>{
  const {w,db,load}=harness();db.shared=[{id:'world1',title:'Мир',scenario:'История',players:1,max_players:2,is_owner:true,code:'CODE123',character:{name:'Автор',username:'author'}}];db.sharedPosts=[{id:'post1',name:'Мира',username:'mira',text:'Пост',is_ai:true}];load();await login(w);await tick();w.document.querySelector('[data-shared-id]').click();await tick();w.document.querySelector('[data-shared-comments]').click();await tick();await tick();db.sharedFailReply=true;w.document.querySelector('#shared-comment-text').value='Привет';w.document.querySelector('#shared-comment-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();await tick();const button=w.document.querySelector('#retry-comment-ai');assert.equal(button.hidden,false);const calls=()=>db.sharedCalls.filter(x=>x.mode==='shared-generate'&&x.data.task==='comment_reply');assert.equal(calls().length,1);button.click();await tick();await tick();assert.equal(calls().length,2);assert.equal(calls()[0].data.comment_id,calls()[1].data.comment_id);assert.equal(db.sharedComments.length,1);assert.equal(button.hidden,true);
+});
+test('catalog avatars persist for ordinary accounts but never override manual images or main characters', () => {
+ const {w,load}=harness();load();const state=w.testState();Object.assign(state,{username:'player',characters:[],accounts:{}});
+ w.testRegisterAccounts([{name:'Кошка',username:'cat',avatar_id:'05'}]);w.testRegisterAccounts([{name:'Кошка',username:'cat',avatar_id:'06'}]);assert.equal(state.accounts.cat.avatar_id,'05');
+ assert.match(w.testAccountAvatar('cat','Кошка'),/assets\/avatars\/05\.jpg/);
+ state.characters=[{username:'cat'}];assert.equal(w.testAccountAvatar('cat','Кошка'),'К');
+ state.accounts.cat.avatar='data:image/png;base64,AAAA';assert.match(w.testAccountAvatar('cat','Кошка'),/data:image\/png/);
+ state.accounts.player={avatar_id:'01'};assert.equal(w.testAccountAvatar('player','Игрок'),'И');assert.equal(w.testCatalogAvatar('../evil','Друг'),'Д');
 });

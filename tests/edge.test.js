@@ -136,3 +136,8 @@ test('new batch aliases are reconciled, while ambiguous identical names stay sep
  providerOutput={posts:[{name:'Мира',username:'mira',text:'Первый'},{name:'Мира',username:'mira_2',text:'Второй'}]};let r=await (await invoke({...base,mode:'post',text:'Пост'})).json();assert.deepEqual(r.posts.map(p=>p.username),['mira','mira']);
  providerOutput={posts:[{name:'Мира',username:'mira_2',text:'Третий'}]};r=await (await invoke({...base,mode:'post',text:'Пост',accounts:[{name:'Мира',username:'mira'},{name:'Мира',username:'other_mira'}]})).json();assert.equal(r.posts[0].username,'mira_2');
 });
+test('catalog avatars are validated and excluded for players and main characters', async () => {
+ providerOutput={characters:[{name:'Главная',username:'hero',description:'Друг',personality:'Добрая'}],posts:[{name:'Главная',username:'hero',text:'Привет',avatar_id:'01'},{name:'Кошка',username:'cat',text:'Мяу',avatar_id:'05'},{name:'Друг',username:'other',text:'Привет',avatar_id:'../evil'}]};
+ let r=await (await invoke({...base,username:'player1',mode:'start'})).json();assert.equal(r.posts.find(p=>p.username==='hero').avatar_id,null);assert.equal(r.posts.find(p=>p.username==='cat').avatar_id,'05');assert.equal(r.posts.find(p=>p.username==='other').avatar_id,null);assert.match(lastPrompt,/Каталог:/);assert.match(lastPrompt,/avatar_id/);
+ providerOutput={comments:[{name:'Герой',username:'hero',text:'Привет',avatar_id:'02'},{name:'Гость',username:'guest',text:'Привет',avatar_id:'67'}]};r=await (await invoke({...base,username:'player1',mode:'comments',text:'Пост',characters:[{name:'Герой',username:'hero',description:'Друг',personality:'Добрый'}]})).json();assert.equal(r.comments[0].avatar_id,null);assert.equal(r.comments[1].avatar_id,'67');
+});

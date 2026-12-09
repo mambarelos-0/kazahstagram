@@ -565,13 +565,14 @@ async function createWorld(data) {
 async function logout() { sharedCurrent = null; if (activeWorld && !await flushWorld(true)) return; clearTimeout(deliveryTimer); clearTimeout(heroTimer); rememberSession(null); activeWorld = null; state = {}; forwardDraft = null; renderLanding(); }
 function authorKey(username) { return String(username || '').replace(/^@+/, '').toLowerCase(); }
 function estimatedFollowers(username) { let h=0; for (const c of authorKey(username)) h=(Math.imul(h,31)+c.charCodeAt(0))>>>0; return 20 + h % 981; }
-function accountAvatar(username, name) { const a=state.accounts?.[authorKey(username)]; const img=a?.avatar; return typeof img === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(img) ? `<img src="${esc(img)}" alt="">` : esc((name || '?')[0].toUpperCase()); }
+function catalogAvatar(id, name) { return typeof id==='string' && /^(?:0[1-9]|[1-5][0-9]|6[0-7])$/.test(id) ? `<img src="./assets/avatars/${id}.jpg" alt="" loading="lazy">` : esc((name || '?')[0].toUpperCase()); }
+function accountAvatar(username, name) { const a=state.accounts?.[authorKey(username)];const img=a?.avatar;if(typeof img==='string' && /^data:image\/(png|jpeg|webp);base64,/.test(img))return `<img src="${esc(img)}" alt="">`;if(authorKey(username)===authorKey(state.username)||(state.characters||[]).some(c=>authorKey(c.username)===authorKey(username)))return esc((name||'?')[0].toUpperCase());return catalogAvatar(a?.avatar_id,name); }
 function registerAccounts(posts) {
   state.accounts ||= {};
   for (const p of posts) {
     const key = authorKey(p.username); if (!key || p.isUser || p.isEvent) continue;
-    if (!Object.prototype.hasOwnProperty.call(state.accounts,key)) Object.defineProperty(state.accounts,key,{value:{name:p.name,username:p.username,bio:typeof p.bio === 'string' ? p.bio.slice(0,200) : '',followers:Math.max(1,Number(p.followers)||estimatedFollowers(p.username)),is_news:p.is_news === true},writable:true,enumerable:true,configurable:true});
-    else if (state.accounts[key].isPlaceholder) { Object.assign(state.accounts[key],{name:p.name,username:p.username,bio:typeof p.bio === 'string' ? p.bio.slice(0,200) : '',followers:Math.max(1,Number(p.followers)||estimatedFollowers(p.username)),followersSet:false,isPlaceholder:false}); }
+    if (!Object.prototype.hasOwnProperty.call(state.accounts,key)) Object.defineProperty(state.accounts,key,{value:{name:p.name,username:p.username,bio:typeof p.bio === 'string' ? p.bio.slice(0,200) : '',followers:Math.max(1,Number(p.followers)||estimatedFollowers(p.username)),is_news:p.is_news === true,avatar_id:typeof p.avatar_id==='string'&&/^(?:0[1-9]|[1-5][0-9]|6[0-7])$/.test(p.avatar_id)?p.avatar_id:null},writable:true,enumerable:true,configurable:true});
+    else if (state.accounts[key].isPlaceholder) { Object.assign(state.accounts[key],{name:p.name,username:p.username,bio:typeof p.bio === 'string' ? p.bio.slice(0,200) : '',followers:Math.max(1,Number(p.followers)||estimatedFollowers(p.username)),followersSet:false,isPlaceholder:false,avatar_id:typeof p.avatar_id==='string'&&/^(?:0[1-9]|[1-5][0-9]|6[0-7])$/.test(p.avatar_id)?p.avatar_id:null}); }
     if (p.is_news === true) state.accounts[key].is_news = true;
     if (!state.accounts[key].followers && !state.accounts[key].followersSet) state.accounts[key].followers = Math.max(1,Number(p.followers)||estimatedFollowers(p.username));
     const followers = state.accounts[key].followers;
