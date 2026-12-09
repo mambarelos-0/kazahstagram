@@ -27,7 +27,7 @@ global.fetch=async(url,opt={})=>{const data=opt.body?JSON.parse(opt.body):null;r
  if(url.endsWith('/kazahstagram_shared_goal_fail'))return new Response(null,{status:204});
  if(url.endsWith('/kazahstagram_shared_ai_claim'))return Response.json(mode==='done'?{status:'done'}:mode==='running'?{status:'processing'}:{status:'claimed',attempt_id:attempt});
  if(url.endsWith('/functions/v1/generate-feed'))return mode==='quota'?Response.json({error:'Лимит'},{status:429}):Response.json(data.mode==='event_outcome'?{relationship_changes:[{username:'mira',delta:3}]}:data.mode==='avatar_selection'?{avatars:[{username:'cat',avatar_id:'05'},{username:'forged',avatar_id:'01'}]}:(data.mode==='comments'||data.mode==='comment_reply')?{comments:[{name:'Бот',username:'bot',text:'Привет'}]}:data.mode==='goals'?{goals:[{title:'Цель',description:'Условие'}]}:data.mode==='goal_check'?{completed:true,reason:'Доказано'}:{posts:[{name:'Бот',username:'bot',text:'Пост'}]});
- if(url.endsWith('/kazahstagram_shared_ai_finish'))return Response.json({status:'done'});
+ if(url.endsWith('/kazahstagram_shared_ai_finish_audience'))return Response.json({status:'done'});
  if(url.endsWith('/kazahstagram_shared_ai_fail'))return new Response(null,{status:204});throw Error('Unexpected network '+url);
 };
 async function run(body={world_id:world,client_id:client}){requests=[];return handler(new Request('https://unit.invalid',{method:'POST',headers:{Authorization:'Bearer token'},body:JSON.stringify(body)}));}
@@ -35,7 +35,7 @@ test('shared AI authenticates and retrieves context from server, not client priv
  mode='outsider';assert.equal((await run()).status,403);assert.equal(requests.some(r=>r.url.endsWith('generate-feed')),false);
  mode='ok';assert.equal((await run({world_id:world,client_id:client,scenario:'FAKE',private:'secret'})).status,200);
  const generated=requests.find(r=>r.url.endsWith('generate-feed'));assert.equal(generated.data.scenario,'История');assert.equal(generated.data.mode,'post');assert.equal(generated.data.text,'Недавний пост');assert.equal(generated.data.private,undefined);assert.equal(generated.headers.Authorization,'Bearer token');
- const finish=requests.find(r=>r.url.endsWith('shared_ai_finish'));assert.equal(finish.data.p_actor_id,actor);assert.equal(finish.data.p_attempt_id,attempt);assert.equal(finish.headers.Authorization,'Bearer service');
+ const finish=requests.find(r=>r.url.endsWith('shared_ai_finish_audience'));assert.equal(finish.data.p_actor_id,actor);assert.equal(finish.data.p_attempt_id,attempt);assert.equal(finish.headers.Authorization,'Bearer service');
 });
 test('shared AI avoids repeat generation for completed or running batches and releases quota failures',async()=>{
  mode='done';assert.equal((await run()).status,200);assert.equal(requests.some(r=>r.url.endsWith('generate-feed')),false);

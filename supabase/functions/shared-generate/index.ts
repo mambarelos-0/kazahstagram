@@ -110,7 +110,7 @@ Deno.serve(async (req:Request)=>{
      await serviceRpc('kazahstagram_shared_ai_fail',{...params,p_attempt_id:attempt});attempt='';
      return reply(generated.status===429?429:502,{error:typeof output?.error==='string'?output.error:'Не удалось создать посты.'});
    }
-   const result=await serviceRpc('kazahstagram_shared_ai_finish',{...params,p_attempt_id:attempt,p_posts:output.posts});attempt='';
+   const result=await serviceRpc('kazahstagram_shared_ai_finish_audience',{...params,p_attempt_id:attempt,p_posts:output.posts,p_virality:Number.isFinite(Number(output.virality))?Number(output.virality):1,p_award:!!action});attempt='';
    if(result?.error)return reply(502,{error:result.error});if(result?.status!=='done')return reply(502,{error:'Сохранение не подтверждено. Повтори запрос.'});return reply(200,{status:'done',post_ids:Array.isArray(result.post_ids)?result.post_ids:[]});
  }catch(e){
    if(attempt)try{if(eventJob)await serviceRpc('kazahstagram_shared_event_relationship_fail',{p_world_id:world,p_event_id:eventJob,p_actor_id:actor,p_attempt_id:attempt});else if(responseComment)await serviceRpc('kazahstagram_shared_comment_response_fail',{p_world_id:world,p_comment_id:responseComment,p_actor_id:actor,p_attempt_id:attempt});else if(commentTask)await serviceRpc('kazahstagram_shared_comment_ai_fail',{p_world_id:world,p_post_id:postId,p_actor_id:actor,p_attempt_id:attempt});else await serviceRpc(goalTask?'kazahstagram_shared_goal_fail':'kazahstagram_shared_ai_fail',{p_world_id:world,p_actor_id:actor,p_client_id:client,p_attempt_id:attempt});}catch{}
