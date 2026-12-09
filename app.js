@@ -487,21 +487,22 @@ async function openSharedForward(world,item,kind,back){
   }catch(e){if(status.isConnected)status.textContent=e.message;}
 }
 async function openSharedNotifications(world){
-  setSharedView('profile',false);
- const screen=$('#worlds-screen');screen.innerHTML=`<div class="worlds-heading"><div><div class="eyebrow">✦ &nbsp; ЛИЧНЫЕ УВЕДОМЛЕНИЯ</div><h1>Уведомления<span class="brand-dot">.</span></h1><p>Их видишь только ты. Новые уведомления появляются после обновления.</p></div><button class="quiet-button" id="shared-alert-back">← К ленте</button></div><div class="shared-actions"><button class="quiet-button" id="shared-alert-read">Прочитать все ✓</button><button class="quiet-button" id="shared-alert-refresh">Обновить ↻</button></div><p id="shared-alert-status" class="form-hint" role="status"></p><div id="shared-alert-list" class="shared-people-list">Загружаем…</div>`;
- $('#shared-alert-back').onclick=()=>openSharedWorld(world);$('#shared-alert-refresh').onclick=()=>openSharedNotifications(world);
- const container=$('#shared-alert-list'),status=$('#shared-alert-status');
+ setSharedView('profile',false);
+ const screen=$('#worlds-screen');screen.innerHTML=`${header('Уведомления','Важное в твоём мире.')}<button class="quiet-button post-back" id="shared-alert-back">← К ленте</button><div class="notifications-panel"><div class="notifications-title">✦ &nbsp; ЧТО ПРОИЗОШЛО <button class="quiet-button" id="shared-alert-read">Прочитать всё ✓</button></div><p id="shared-alert-status" class="form-hint" role="status"></p><div id="shared-alert-list">Загружаем…</div></div>`;
+ $('#shared-alert-back').onclick=()=>openSharedWorld(world);const container=$('#shared-alert-list'),status=$('#shared-alert-status');
  $('#shared-alert-read').onclick=async event=>{event.currentTarget.disabled=true;try{await sharedRpc('kazahstagram_shared_notifications_read',{p_world_id:world.id});if(container.isConnected){await openSharedNotifications(world);loadSharedNotificationCount(world);}}catch(e){if(status.isConnected)status.textContent=e.message;}finally{event.target.disabled=false;}};
  try{const list=await sharedRpc('kazahstagram_shared_notifications_list',{p_world_id:world.id});if(!container.isConnected)return;if(!Array.isArray(list))throw new Error('Не удалось загрузить уведомления.');
-  const follows=list.filter(n=>n.kind==='follow'),other=list.filter(n=>n.kind!=='follow');
-  const names=follows.map(n=>`${n.name} (@${n.username})`).join(', ');
-  const labels={message:'написал(а) тебе',like:'отметил(а) твой пост',mention_post:'упомянул(а) тебя в посте',mention_comment:'упомянул(а) тебя в комментарии'};
-  container.innerHTML=(follows.length?`<div class="panel shared-alert ${follows.some(n=>!n.read)?'unread':''}"><strong>Новые подписки</strong><p>${esc(names)}</p></div>`:'')+other.map(n=>`<div class="panel shared-alert ${n.read?'':'unread'}"><strong>${esc(n.name)}</strong> <span class="status">@${esc(n.username)}</span> ${esc(labels[n.kind]||'новое событие')} ${n.kind==='message'?`<button class="quiet-button" data-alert-chat="${esc(n.username)}">Открыть чат ↗</button>`:n.post_id?`<button class="quiet-button" data-alert-post="${esc(n.post_id)}">Открыть пост ↗</button>`:''}</div>`).join('');
-  if(!list.length)container.innerHTML='<div class="panel">Пока нет уведомлений ✨</div>';
-  container.querySelectorAll('[data-alert-chat]').forEach(button=>button.onclick=async()=>{try{const people=await sharedRpc('kazahstagram_shared_players',{p_world_id:world.id});const person=people.find(p=>p.username===button.dataset.alertChat&&!p.is_mine);if(!person)throw new Error('Персонаж недоступен.');if(button.isConnected)openSharedChat(world,person);}catch(e){if(status.isConnected)status.textContent=e.message;}});
-  container.querySelectorAll('[data-alert-post]').forEach(button=>button.onclick=async()=>{try{const post=await sharedRpc('kazahstagram_shared_post_get',{p_world_id:world.id,p_post_id:button.dataset.alertPost});if(button.isConnected)openSharedDiscussion(world,post);}catch(e){if(status.isConnected)status.textContent=e.message;}});
+ const labels={follow:'подписался(ась) на тебя',message:'написал(а) тебе',like:'отметил(а) твой пост',mention_post:'упомянул(а) тебя в посте',mention_comment:'упомянул(а) тебя в комментарии'};
+ container.innerHTML=list.map(n=>`<div class="notification-row shared-alert ${n.read?'':'unread'}"><span class="notification-symbol">${n.kind==='follow'?'＋':n.kind==='like'?'♥':n.kind==='message'?'✉':'@'}</span><span>${sharedMentionText(n.name+' @'+n.username)} ${esc(labels[n.kind]||'новое событие')} <button class="quiet-button" data-alert-id="${esc(n.id)}">Открыть ↗</button></span></div>`).join('')||'<p>Пока новых уведомлений нет.</p>';
+ $('#shared-alert-read').disabled=!list.some(n=>!n.read);
+ container.querySelectorAll('[data-alert-id]').forEach(button=>button.onclick=async()=>{const n=list.find(x=>x.id===button.dataset.alertId);if(!n||button.disabled)return;button.disabled=true;try{
+ let destination=null;if(n.kind==='message'||n.kind==='follow'){const people=await sharedRpc('kazahstagram_shared_players',{p_world_id:world.id});const person=people.find(p=>p.username===n.username&&!p.is_mine);if(!person)throw Error('Персонаж недоступен.');destination=()=>n.kind==='message'?openSharedChat(world,person):openSharedPlayerProfile(world,person);}
+ else if(n.post_id){const post=await sharedRpc('kazahstagram_shared_post_get',{p_world_id:world.id,p_post_id:n.post_id});destination=()=>openSharedDiscussion(world,post);}
+ await sharedRpc('kazahstagram_shared_notification_read',{p_world_id:world.id,p_notification_id:n.id});if(button.isConnected){button.closest('.notification-row').classList.remove('unread');loadSharedNotificationCount(world);if(destination)destination();}
+ }catch(e){if(status.isConnected)status.textContent=e.message;}finally{button.disabled=false;}});
  }catch(e){if(container.isConnected)container.innerHTML=`<div class="error-panel">${esc(e.message)} <button class="quiet-button" id="alerts-retry">Повторить ↻</button></div>`;$('#alerts-retry')?.addEventListener('click',()=>openSharedNotifications(world));}
 }
+
 function sharedGoalKey(id){return `kazahstagram-shared-goals:${session?.user?.id}:${id}`;}
 async function openSharedGoals(world,message=''){
   setSharedView('goals',false);
@@ -530,16 +531,17 @@ function privateAIChatKey(worldId,charId){return `kazahstagram-private-ai-chat:$
 function openPrivateAIChat(world,character,autoRespond=false){
   setSharedView('messages',true);
   const key=privateAIChatKey(world.id,character.id),draftKey=key+':draft';let pending=readSessionObject(key);const screen=$('#worlds-screen');
-  screen.innerHTML=`<div class="chat-full"><div class="chat-profile panel"><button class="quiet-button" id="private-ai-chat-back" aria-label="Назад">←</button><div class="avatar">${esc((character.name||'?')[0].toUpperCase())}</div><div><strong>${esc(character.name)}</strong><small>@${esc(character.username)} · отношения <span id="private-ai-relationship">${Number(character.relationship)||0}</span></small></div><button class="quiet-button chat-refresh" id="private-ai-refresh" aria-label="Обновить">↻</button></div><div id="private-ai-messages" class="chat-messages" aria-live="polite">Загружаем…</div><p id="private-ai-status" class="form-hint" role="status"></p><form class="chat-composer panel" id="private-ai-form"><textarea id="private-ai-text" maxlength="2000" required readonly aria-label="Сообщение" placeholder="Напиши сообщение…">${esc(pending?.text||loadSharedDraft(draftKey))}</textarea><button class="primary" type="submit" disabled>Отправить ↗</button></form></div>`;
+  screen.innerHTML=`<div class="chat-full"><div class="chat-profile panel"><button class="quiet-button" id="private-ai-chat-back" aria-label="Назад">←</button><div class="avatar">${esc((character.name||'?')[0].toUpperCase())}</div><div><strong>${esc(character.name)}</strong><small>@${esc(character.username)} · отношения <span id="private-ai-relationship">${Number(character.relationship)||0}</span></small></div><button class="quiet-button chat-refresh" id="private-ai-refresh" aria-label="Обновить">↻</button></div><div id="private-ai-messages" class="chat-messages" aria-live="polite">Загружаем…</div><div id="private-ai-typing" class="chat-bubble typing" role="status" aria-label="Персонаж печатает" hidden><span></span><span></span><span></span></div><p id="private-ai-status" class="form-hint" role="status"></p><form class="chat-composer panel" id="private-ai-form"><textarea id="private-ai-text" maxlength="2000" required readonly aria-label="Сообщение" placeholder="Напиши сообщение…">${esc(pending?.text||loadSharedDraft(draftKey))}</textarea><button class="primary" type="submit" disabled>Отправить ↗</button></form></div>`;
   const container=$('#private-ai-messages'),form=$('#private-ai-form'),field=$('#private-ai-text'),status=$('#private-ai-status'),submit=form.querySelector('[type=submit]');
   $('#private-ai-chat-back').onclick=()=>openSharedMessages(world);field.oninput=()=>saveSharedDraft(draftKey,field.value);
   let request=0,serverPending=null;
-  const refresh=async()=>{
-    const seq=++request;submit.disabled=true;
+  const refresh=async(duringSend=false)=>{
+    const seq=++request;
     try{const turns=await sharedRpc('kazahstagram_shared_ai_chat',{p_world_id:world.id,p_character_id:character.id});if(!container.isConnected||seq!==request)return;if(!Array.isArray(turns))throw new Error('Не удалось загрузить переписку.');
-      const wasAtBottom=container.scrollHeight-container.scrollTop-container.clientHeight<80;container.innerHTML=turns.map(t=>`<div class="chat-bubble mine">${t.forward?`<div class="forward-preview"><small>${t.forward.kind==='comment'?'Комментарий':'Пост'} · @${esc(t.forward.username)}</small><p>${sharedMentionText(t.forward.text)}</p><button class="quiet-button" data-forward-source="${esc(t.forward.post_id)}">Открыть ↗</button></div>${sharedMentionText(t.note||'')}`:sharedMentionText(t.text)}</div>${t.reply?`<div class="chat-bubble">${sharedMentionText(t.reply)}</div>`:''}${t.follow_up?`<div class="chat-bubble">${sharedMentionText(t.follow_up)}</div>`:''}`).join('')||'<p class="status">Сообщений пока нет. Напиши первым ✨</p>';
+      const signature=JSON.stringify(turns),changed=container.dataset.signature!==signature;const wasAtBottom=container.scrollHeight-container.scrollTop-container.clientHeight<80;if(changed){container.dataset.signature=signature;container.innerHTML=turns.map(t=>`<div class="chat-bubble mine">${t.forward?`<div class="forward-preview"><small>${t.forward.kind==='comment'?'Комментарий':'Пост'} · @${esc(t.forward.username)}</small><p>${sharedMentionText(t.forward.text)}</p><button class="quiet-button" data-forward-source="${esc(t.forward.post_id)}">Открыть ↗</button></div>${sharedMentionText(t.note||'')}`:sharedMentionText(t.text)}</div>${t.reply?`<div class="chat-bubble">${sharedMentionText(t.reply)}</div>`:''}${t.follow_up?`<div class="chat-bubble">${sharedMentionText(t.follow_up)}</div>`:''}`).join('')||'<p class="status">Сообщений пока нет. Напиши первым ✨</p>';
       if(wasAtBottom)container.scrollTop=container.scrollHeight;
-    container.querySelectorAll('[data-forward-source]').forEach(button=>button.onclick=async()=>{try{const post=await sharedRpc('kazahstagram_shared_post_get',{p_world_id:world.id,p_post_id:button.dataset.forwardSource});if(button.isConnected)openSharedDiscussion(world,post);}catch(e){if(button.isConnected)alert(e.message);}});
+    container.querySelectorAll('[data-forward-source]').forEach(button=>button.onclick=async()=>{try{const post=await sharedRpc('kazahstagram_shared_post_get',{p_world_id:world.id,p_post_id:button.dataset.forwardSource});if(button.isConnected)openSharedDiscussion(world,post);}catch(e){if(button.isConnected)alert(e.message);}});}
+      if(duringSend)return;
       serverPending=turns.find(t=>t.reply===null)||null;pending=readSessionObject(key);
       if(serverPending){if(!pending||pending.id!==serverPending.client_id)pending={id:serverPending.client_id,text:serverPending.text};field.value=serverPending.text;field.readOnly=true;submit.textContent='Продолжить ответ ↗';status.textContent='Ответ ещё не сохранён. Нажми, чтобы продолжить.';}
       else if(pending){field.value=pending.text;field.readOnly=true;submit.textContent='Повторить отправку ↗';status.textContent='Предыдущая отправка не подтверждена. Повтори её без дубликата.';}
@@ -554,6 +556,7 @@ function openPrivateAIChat(world,character,autoRespond=false){
     busy=true;submit.disabled=true;field.readOnly=true;status.textContent='Сохраняем сообщение…';
     try{
       const begin=await sharedRpc('kazahstagram_shared_ai_chat_begin',{p_world_id:world.id,p_character_id:character.id,p_client_id:item.id,p_text:item.text});
+      pending=item;if(form.isConnected){await refresh(true);field.value='';status.textContent='';$('#private-ai-typing').hidden=begin.status==='done';}
       if(begin.status!=='done'){
         let response=item.response;
         if(!response){
@@ -569,7 +572,7 @@ function openPrivateAIChat(world,character,autoRespond=false){
       }
       sessionStorage.removeItem(key);saveSharedDraft(draftKey,'');pending=null;serverPending=null;if(form.isConnected){field.value='';try{const updated=await sharedRpc('kazahstagram_shared_ai_characters_list',{p_world_id:world.id});const fresh=Array.isArray(updated)?updated.find(c=>c.id===character.id):null;if(fresh&&form.isConnected){Object.assign(character,fresh);const el=$('#private-ai-relationship');if(el)el.textContent=String(Number(fresh.relationship)||0);}}catch{/* Message is already saved; profile can refresh later. */}await refresh();}
     }catch(e){if(form.isConnected){status.textContent=e.message+' Повтори: сообщение не продублируется.';submit.textContent='Продолжить ответ ↗';submit.disabled=false;}}
-    finally{busy=false;}
+    finally{busy=false;if(form.isConnected)$('#private-ai-typing').hidden=true;}
   };
   watchSharedScreen(container,refresh);refresh().then(()=>{if(autoRespond&&serverPending&&form.isConnected)setTimeout(()=>{if(form.isConnected)form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));},0);});
 }
