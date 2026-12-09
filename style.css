@@ -809,3 +809,5 @@ dialog form{padding:32px}
 .comment-header>.report-menu{grid-column:2;grid-row:1 / 3}
 
 #private-ai-typing[hidden]{display:none}
+.history-link{font-size:12px;opacity:.8}.history-entry{margin:14px 0}.history-entry p{overflow-wrap:anywhere;white-space:pre-wrap}.search-panel #shared-search-results{margin-top:16px}
+.chat-player-end{display:inline-flex;align-items:center;gap:7px}.online-dot{display:inline-block;flex:none;width:9px;height:9px;border-radius:50%;background:#36bc73;box-shadow:0 0 0 2px var(--bg)}.online-dot[hidden]{display:none}

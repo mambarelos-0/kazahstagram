@@ -171,3 +171,7 @@ test('chat prompt excludes post schema and rejects serialized post data',async()
  providerOutput={reply:'name»:»В.В Путин»,»username»:»putin»,»text»:»Привет»'};const bad=await invoke({...base,mode:'chat',text:'Привет'});assert.equal(bad.status,502);assert.doesNotMatch(lastPrompt,/Формат поста:/);
  providerOutput={reply:'Привет!'};const ok=await invoke({...base,mode:'chat',text:'Привет'});assert.equal(ok.status,200);assert.equal((await ok.json()).reply,'Привет!');
 });
+
+test('event memory is bounded and passed to the model as story context',async()=>{
+ providerOutput={reply:'Помню.'};const res=await invoke({...base,mode:'chat',text:'Привет',story_memory:['Старое решение: помог другу',...Array.from({length:10},()=> 'x'.repeat(500))]});assert.equal(res.status,200);assert.match(lastPrompt,/Старое решение: помог другу/);const ctx=JSON.parse(lastPrompt.split('Контекст: ')[1]);assert.equal(ctx.story_memory.length,8);assert.equal(ctx.story_memory[1].length,350);
+});

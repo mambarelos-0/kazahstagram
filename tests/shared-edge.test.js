@@ -7,10 +7,13 @@ global.fetch=async(url,opt={})=>{const data=opt.body?JSON.parse(opt.body):null;r
  if(url.endsWith('/auth/v1/user'))return mode==='unauthorized'?new Response(null,{status:401}):Response.json({id:actor,is_anonymous:false});
  if(url.endsWith('/kazahstagram_shared_ai_context'))return Response.json(mode==='outsider'?{error:'Мир недоступен.'}:{name:'Алия',username:'aliya',bio:'звезда',world:'Мир',scenario:'История',own_action:'Недавний пост',recent:[],accounts:[]});
  if(url.endsWith('/kazahstagram_shared_event_relationship_claim'))return Response.json(mode==='done'?{status:'done'}:mode==='outsiderEvent'?{error:'Событие недоступно.'}:{status:'claimed',attempt_id:attempt,title:'Случай',description:'Мира ошиблась',answer:'Я помог'});
+ if(url.endsWith('/kazahstagram_shared_event_finish'))return Response.json({status:'done'});
  if(url.endsWith('/kazahstagram_shared_event_relationship_finish'))return Response.json({status:'done'});
  if(url.endsWith('/kazahstagram_shared_event_relationship_fail'))return new Response(null,{status:204});
  if(url.endsWith('/kazahstagram_shared_avatar_candidates'))return Response.json(mode==='empty'?[]:[{name:'Кот',username:'cat',bio:'Кошка'}]);
  if(url.endsWith('/kazahstagram_shared_avatar_finish'))return Response.json({status:'done',processed:data.p_avatars.length});
+ if(url.endsWith('/kazahstagram_shared_history'))return Response.json([{is_mine:true,published:false,title:'Секрет',description:'Тайное',answer:'Личное',author:'Алия'},{is_mine:false,published:true,answer:'Опубликовано',author:'Друг'}]);
+ if(url.endsWith('/kazahstagram_shared_event_for_feed'))return Response.json(mode==='privateEvent'?{error:'Недоступно'}:{id:attempt,title:'Тайна',description:'Секрет',answer:'Нашла ключ',published:true});
  if(url.endsWith('/kazahstagram_shared_events'))return Response.json([{id:attempt,title:'Тайна',description:'Секрет',answer:'Нашла ключ',published:mode!=='privateEvent'}]);
  if(url.endsWith('/kazahstagram_shared_ai_characters_list'))return Response.json([{name:'Мира',username:'mira',description:'Подруга',personality:'Добрая'}]);
  if(url.endsWith('/kazahstagram_shared_comment_response_claim'))return Response.json(mode==='done'?{status:'done'}:mode==='outsiderComment'?{error:'Комментарий недоступен.'}:{status:'claimed',attempt_id:attempt,post_id:client,text:'Мой комментарий'});
@@ -68,6 +71,14 @@ test('private event outcome uses server event and characters and can be retried 
 
 test('feed uses main characters and reacts only to a published event answer',async()=>{
  mode='ok';assert.equal((await run()).status,200);assert.equal(requests.find(r=>r.url.endsWith('generate-feed')).data.characters[0].username,'mira');
- let res=await run({world_id:world,client_id:attempt,event_id:attempt,text:'FAKE'});assert.equal(res.status,200);let body=requests.find(r=>r.url.endsWith('generate-feed')).data;assert.equal(body.text,'Нашла ключ');assert.equal(body.fromEvent,true);assert.equal(body.event,undefined);assert.equal(JSON.stringify(body).includes('Секрет'),false);
+ let res=await run({world_id:world,client_id:attempt,event_id:attempt,text:'FAKE'});assert.equal(res.status,200);let body=requests.find(r=>r.url.endsWith('generate-feed')).data;assert.match(body.text,/Нашла ключ/);assert.match(body.text,/Секрет/);assert.equal(body.fromEvent,true);assert.equal(body.event,undefined);assert.equal(requests.find(r=>r.url.endsWith('shared_event_finish')).data.p_relationship_attempt,attempt);
  assert.equal((await run({world_id:world,client_id:client,event_id:attempt})).status,400);mode='privateEvent';assert.equal((await run({world_id:world,client_id:attempt,event_id:attempt})).status,403);assert.equal(requests.some(r=>r.url.endsWith('generate-feed')),false);
+});
+
+test('public feed receives only published memories, not private event details',async()=>{
+ mode='ok';assert.equal((await run()).status,200);const data=requests.find(r=>r.url.endsWith('generate-feed')).data;assert.deepEqual(data.story_memory,['Друг: Опубликовано']);assert.equal(JSON.stringify(data).includes('Тайное'),false);assert.equal(JSON.stringify(data).includes('Личное'),false);
+});
+
+test('event feed saves relationships and posts together and releases both claims on failure',async()=>{
+ mode='ok';let res=await run({world_id:world,client_id:attempt,event_id:attempt});assert.equal(res.status,200);const gen=requests.filter(r=>r.url.endsWith('generate-feed'));assert.equal(gen.length,1);assert.equal(gen[0].data.fromEvent,true);const save=requests.find(r=>r.url.endsWith('shared_event_finish'));assert.equal(save.data.p_relationship_attempt,attempt);assert.equal(save.data.p_event_id,attempt);assert.equal(save.headers.Authorization,'Bearer service');mode='quota';res=await run({world_id:world,client_id:attempt,event_id:attempt});assert.equal(res.status,429);assert.ok(requests.some(r=>r.url.endsWith('shared_ai_fail')));assert.ok(requests.some(r=>r.url.endsWith('shared_event_relationship_fail')));
 });

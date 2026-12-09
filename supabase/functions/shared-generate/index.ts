@@ -9,7 +9,7 @@ Deno.serve(async (req:Request)=>{
  const url=Deno.env.get('SUPABASE_URL'),anon=Deno.env.get('SUPABASE_ANON_KEY'),service=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
  if(!url||!anon||!service)return reply(503,{error:'Сервер не настроен.'});
  const authorization=req.headers.get('Authorization')||'';if(!/^Bearer [\w.-]+$/.test(authorization))return reply(401,{error:'Войди в аккаунт.'});
- let actor='', world='', client='', attempt='', postId='', responseComment='', eventJob='', goalTask=false, commentTask=false;
+ let actor='', world='', client='', attempt='', relAttempt='', postId='', responseComment='', eventJob='', goalTask=false, commentTask=false;
  const serviceRpc=async(name:string,body:unknown)=>{const r=await fetch(`${url}/rest/v1/rpc/${name}`,{method:'POST',headers:{apikey:service,Authorization:`Bearer ${service}`,'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error('Не удалось сохранить результат нейросети.');return r.status===204?null:r.json();};
  try{
    const userRes=await fetch(`${url}/auth/v1/user`,{headers:{apikey:anon,Authorization:authorization}});if(!userRes.ok)return reply(401,{error:'Вход истёк.'});
@@ -93,26 +93,32 @@ Deno.serve(async (req:Request)=>{
    let action=context.own_action || '', fromEvent=false;
    if(data.event_id!=null){
      if(!uuid(data.event_id)||data.event_id!==client)return reply(400,{error:'Неверный идентификатор события.'});
-     const eventRes=await fetch(`${url}/rest/v1/rpc/kazahstagram_shared_events`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({p_world_id:world})});
-     const events=await eventRes.json();const event=Array.isArray(events)?events.find((e:any)=>e.id===data.event_id):null;
+     const eventRes=await fetch(`${url}/rest/v1/rpc/kazahstagram_shared_event_for_feed`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({p_world_id:world,p_event_id:data.event_id})});
+     const event=await eventRes.json();
      if(!eventRes.ok||!event?.published||!event?.answer)return reply(403,{error:'Сначала опубликуй ответ на событие.'});
-     action=String(event.answer).slice(0,1800);fromEvent=true;
+     action=`Событие «${String(event.title).slice(0,100)}»: ${String(event.description).slice(0,650)}. Решение игрока: ${String(event.answer).slice(0,1100)}`;fromEvent=true;
    }
    const charsRes=await fetch(`${url}/rest/v1/rpc/kazahstagram_shared_ai_characters_list`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({p_world_id:world})});
    if(!charsRes.ok)throw Error('Не удалось загрузить персонажей.');const characters=await charsRes.json();if(!Array.isArray(characters))throw Error('Не удалось загрузить персонажей.');
+   const historyRes=await fetch(`${url}/rest/v1/rpc/kazahstagram_shared_history`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({p_world_id:world})});
+   if(!historyRes.ok)throw Error('Не удалось загрузить историю мира.');const history=await historyRes.json();if(!Array.isArray(history))throw Error('Не удалось загрузить историю мира.');
+   // Only previously published answers can influence the shared public feed.
+   const story_memory=history.filter((e:any)=>e.published===true).slice(0,8).map((e:any)=>`${String(e.author).slice(0,60)}: ${e.is_public_event ? String(e.title||'').slice(0,80)+': '+String(e.description||'').slice(0,100)+' · ' : ''}${String(e.answer).slice(0,150)}`);
    // Vary the visible candidates without altering the stored chronological feed.
    if(Array.isArray(context.accounts))context.accounts.sort(()=>Math.random()-.5);
    const claim=await serviceRpc('kazahstagram_shared_ai_claim',params);
    if(claim?.error)return reply(403,{error:claim.error});if(claim?.status==='done')return reply(200,{status:'done'});if(claim?.status==='processing')return reply(409,{error:'Генерация ещё выполняется. Попробуй повторить через полторы минуты.'});
    if(claim?.status!=='claimed'||!uuid(claim.attempt_id))throw new Error('Не удалось начать генерацию.');attempt=claim.attempt_id;
-   const generated=await fetch(`${url}/functions/v1/generate-feed`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({...context,characters,mode:action?'post':'start',text:action,fromEvent})});
+   if(fromEvent){const relation=await serviceRpc('kazahstagram_shared_event_relationship_claim',{p_world_id:world,p_event_id:client,p_actor_id:actor});if(relation?.status==='processing')throw Error('Оценка отношений ещё выполняется.');if(relation?.status==='claimed'&&uuid(relation.attempt_id))relAttempt=relation.attempt_id;else if(relation?.status!=='done')throw Error('Не удалось оценить отношения.');}
+   const generated=await fetch(`${url}/functions/v1/generate-feed`,{method:'POST',headers:{apikey:anon,Authorization:authorization,'Content-Type':'application/json'},body:JSON.stringify({...context,characters,story_memory,mode:action?'post':'start',text:action,fromEvent})});
    const output=await generated.json();if(!generated.ok || !Array.isArray(output.posts)){
-     await serviceRpc('kazahstagram_shared_ai_fail',{...params,p_attempt_id:attempt});attempt='';
+     if(relAttempt){await serviceRpc('kazahstagram_shared_event_relationship_fail',{p_world_id:world,p_event_id:client,p_actor_id:actor,p_attempt_id:relAttempt});relAttempt='';}await serviceRpc('kazahstagram_shared_ai_fail',{...params,p_attempt_id:attempt});attempt='';
      return reply(generated.status===429?429:502,{error:typeof output?.error==='string'?output.error:'Не удалось создать посты.'});
    }
-   const result=await serviceRpc('kazahstagram_shared_ai_finish_audience',{...params,p_attempt_id:attempt,p_posts:output.posts,p_virality:Number.isFinite(Number(output.virality))?Number(output.virality):1,p_award:!!action});attempt='';
+   const virality=Number.isFinite(Number(output.virality))?Number(output.virality):1;const result=fromEvent?await serviceRpc('kazahstagram_shared_event_finish',{p_world_id:world,p_actor_id:actor,p_event_id:client,p_attempt_id:attempt,p_relationship_attempt:relAttempt||null,p_posts:output.posts,p_changes:Array.isArray(output.relationship_changes)?output.relationship_changes:[],p_virality:virality}):await serviceRpc('kazahstagram_shared_ai_finish_audience',{...params,p_attempt_id:attempt,p_posts:output.posts,p_virality:virality,p_award:!!action});attempt='';relAttempt='';
    if(result?.error)return reply(502,{error:result.error});if(result?.status!=='done')return reply(502,{error:'Сохранение не подтверждено. Повтори запрос.'});return reply(200,{status:'done',post_ids:Array.isArray(result.post_ids)?result.post_ids:[]});
  }catch(e){
+   if(relAttempt)try{await serviceRpc('kazahstagram_shared_event_relationship_fail',{p_world_id:world,p_event_id:client,p_actor_id:actor,p_attempt_id:relAttempt});}catch{}
    if(attempt)try{if(eventJob)await serviceRpc('kazahstagram_shared_event_relationship_fail',{p_world_id:world,p_event_id:eventJob,p_actor_id:actor,p_attempt_id:attempt});else if(responseComment)await serviceRpc('kazahstagram_shared_comment_response_fail',{p_world_id:world,p_comment_id:responseComment,p_actor_id:actor,p_attempt_id:attempt});else if(commentTask)await serviceRpc('kazahstagram_shared_comment_ai_fail',{p_world_id:world,p_post_id:postId,p_actor_id:actor,p_attempt_id:attempt});else await serviceRpc(goalTask?'kazahstagram_shared_goal_fail':'kazahstagram_shared_ai_fail',{p_world_id:world,p_actor_id:actor,p_client_id:client,p_attempt_id:attempt});}catch{}
    console.error('Shared generation failed');return reply(502,{error:'Не удалось завершить генерацию. Повтори запрос: уже сохранённые посты не продублируются.'});
  }
