@@ -49,9 +49,9 @@ Deno.serve(async(req:Request)=>{
   yandexStatus=yr.status;
   if(!yr.ok)throw Error('Image provider failed');const yd=await yr.json();const encoded=yd?.data?.[0]?.b64_json;if(typeof encoded!=='string'||encoded.length>12_000_000)throw Error('Invalid image');const binary=atob(encoded);if(binary.length<12||binary.length>8_000_000)throw Error('Invalid image');const bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));const jpeg=bytes[0]===255&&bytes[1]===216&&bytes[2]===255,png=bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71;if(!jpeg&&!png)throw Error('Unsupported image');
   stage='storage';const upload=await fetch(`${url}/storage/v1/object/${bucket}/${claim.path}`,{method:'POST',headers:{apikey:service,Authorization:`Bearer ${service}`,'Content-Type':jpeg?'image/jpeg':'image/png','x-upsert':'false'},body:bytes});if(!upload.ok)throw Error('Image upload failed');
-  await rpc('kazahstagram_image_finish',{p_id:job,p_actor_id:actor,p_success:true});job='';return reply(200,{status:'done'});
+  await rpc('kazahstagram_image_finish_outcome',{p_id:job,p_actor_id:actor,p_success:true,p_definite_failure:false});job='';return reply(200,{status:'done'});
  }catch{
-  if(job)try{await rpc('kazahstagram_image_finish',{p_id:job,p_actor_id:actor,p_success:false});}catch{}
+  if(job)try{const definite=stage!=='image'&&stage!=='storage'||(stage==='image'&&yandexStatus!==null&&yandexStatus>=400&&yandexStatus<500&&yandexStatus!==408);await rpc('kazahstagram_image_finish_outcome',{p_id:job,p_actor_id:actor,p_success:false,p_definite_failure:definite});}catch{}
   // Never log or return the provider's response body, prompts, credentials or post.
   const category=stage==='image'?(yandexStatus===null?'no_response':yandexStatus>=200&&yandexStatus<300?'invalid_response':'http_error'):'';
   console.error('Post image processing failed',stage||'setup',...(category?[category,...(yandexStatus===null?[]:[yandexStatus])]:[]));
