@@ -11,7 +11,7 @@ Deno.serve(async(req:Request)=>{
  const serviceHeaders={apikey:service,Authorization:`Bearer ${service}`,'Content-Type':'application/json'};
  const userHeaders={apikey:anon,Authorization:authorization,'Content-Type':'application/json'};
  const rpc=async(name:string,body:unknown,asUser=false)=>{const r=await fetch(`${url}/rest/v1/rpc/${name}`,{method:'POST',headers:asUser?userHeaders:serviceHeaders,body:JSON.stringify(body)});if(!r.ok)throw Error('Не удалось проверить данные мира.');return r.status===204?null:r.json();};
- let job='',actor='',stage='';
+ let job='',actor='',stage='',yandexStatus:number|null=null;
  try{
   // Scheduler only: the service credential never leaves the backend or Vault.
   const cleanupToken=Deno.env.get('IMAGE_CLEANUP_TOKEN');
@@ -46,11 +46,16 @@ Deno.serve(async(req:Request)=>{
   if(!gr.ok)throw Error('Prompt generation failed');const gd=await gr.json();const raw=gd.candidates?.[0]?.content?.parts?.map((p:any)=>p.text||'').join('');let parsed;try{parsed=JSON.parse(raw);}catch{throw Error('Invalid prompt');}const imagePrompt=typeof parsed?.prompt==='string'?parsed.prompt.trim().slice(0,500):'';if(!imagePrompt)throw Error('Empty prompt');
   // No automatic retry: a timeout may have already incurred a provider charge.
   stage='image';const yr=await fetch('https://ai.api.cloud.yandex.net/v1/images/generations',{method:'POST',headers:{Authorization:`Api-Key ${yandex}`,'OpenAI-Project':folder,'Content-Type':'application/json'},body:JSON.stringify({model:`art://${folder}/aliceai-image-art-3.0`,prompt:imagePrompt,size:'1024x1024'}),signal:AbortSignal.timeout(90000)});
+  yandexStatus=yr.status;
   if(!yr.ok)throw Error('Image provider failed');const yd=await yr.json();const encoded=yd?.data?.[0]?.b64_json;if(typeof encoded!=='string'||encoded.length>12_000_000)throw Error('Invalid image');const binary=atob(encoded);if(binary.length<12||binary.length>8_000_000)throw Error('Invalid image');const bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));const jpeg=bytes[0]===255&&bytes[1]===216&&bytes[2]===255,png=bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71;if(!jpeg&&!png)throw Error('Unsupported image');
   stage='storage';const upload=await fetch(`${url}/storage/v1/object/${bucket}/${claim.path}`,{method:'POST',headers:{apikey:service,Authorization:`Bearer ${service}`,'Content-Type':jpeg?'image/jpeg':'image/png','x-upsert':'false'},body:bytes});if(!upload.ok)throw Error('Image upload failed');
   await rpc('kazahstagram_image_finish',{p_id:job,p_actor_id:actor,p_success:true});job='';return reply(200,{status:'done'});
  }catch{
   if(job)try{await rpc('kazahstagram_image_finish',{p_id:job,p_actor_id:actor,p_success:false});}catch{}
-  console.error('Post image processing failed',stage || 'setup');const messages:Record<string,string>={prompt:'Не удалось получить описание сцены от Gemini.',image:'Не удалось получить изображение от Yandex.',storage:'Не удалось сохранить изображение в хранилище.'};return reply(502,{error:messages[stage]||'Не удалось подготовить изображение.',stage:stage||'setup'});
+  // Never log or return the provider's response body, prompts, credentials or post.
+  const category=stage==='image'?(yandexStatus===null?'no_response':yandexStatus>=200&&yandexStatus<300?'invalid_response':'http_error'):'';
+  console.error('Post image processing failed',stage||'setup',...(category?[category,...(yandexStatus===null?[]:[yandexStatus])]:[]));
+  const messages:Record<string,string>={prompt:'Не удалось получить описание сцены от Gemini.',image:category==='no_response'?'Не удалось получить HTTP-ответ Yandex. Запрос мог не дойти либо ответ мог потеряться.':category==='invalid_response'?`Yandex ответил HTTP ${yandexStatus}, но изображение не удалось прочитать.`:`Yandex ответил HTTP ${yandexStatus}.`,storage:'Не удалось сохранить изображение в хранилище.'};
+  return reply(502,{error:messages[stage]||'Не удалось подготовить изображение.',stage:stage||'setup',...(category?{category,...(yandexStatus===null?{}:{provider_status:yandexStatus})}:{})});
  }
 });

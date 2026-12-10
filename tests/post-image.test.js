@@ -12,6 +12,8 @@ global.fetch=async(url,opt={})=>{const data=typeof opt.body==='string'?JSON.pars
  if(url.includes('/storage/v1/object/sign/'))return Response.json({signedURL:`/object/sign/kazahstagram-post-images/${path}?token=short`});
  if(url.includes('/storage/v1/object/kazahstagram-post-images/'))return Response.json({Key:path});
  if(url.includes('generativelanguage.googleapis.com'))return Response.json({candidates:[{content:{parts:[{text:JSON.stringify({prompt:'Кот гуляет в парке'})}]}}]});
+ if(url.includes('ai.api.cloud.yandex.net')&&mode==='network-fail')throw Error('secret in network error');
+ if(url.includes('ai.api.cloud.yandex.net')&&mode==='invalid-image')return Response.json({secret:'must not leak',data:[]});
  if(url.includes('ai.api.cloud.yandex.net'))return mode==='provider-fail'?Response.json({secret:'must not leak'},{status:503}):Response.json({data:[{b64_json:Buffer.from([255,216,255,0,0,0,0,0,0,0,0,1]).toString('base64')}]});
  throw Error('Unexpected '+url);
 };
@@ -29,5 +31,9 @@ test('global image cleanup is only reachable with service credential',async()=>{
  mode='ok';const r=await run({},env.IMAGE_CLEANUP_TOKEN);assert.equal(r.status,200);assert.equal((await r.json()).deleted,0);assert.ok(requests.some(x=>x.url.endsWith('kazahstagram_image_gc_candidates')));assert.equal(requests.some(x=>x.url.endsWith('/auth/v1/user')),false);
 });
 test('diagnostics identify the failed provider without exposing credentials',async()=>{
- mode='provider-fail';const r=await run({action:'start',world_type:'single',world_id:world,post_id:post});const data=await r.json();assert.equal(data.stage,'image');assert.match(data.error,/Yandex/);assert.doesNotMatch(JSON.stringify(data),/yandex-secret/);
+ mode='provider-fail';const r=await run({action:'start',world_type:'single',world_id:world,post_id:post});const data=await r.json();assert.equal(data.stage,'image');assert.equal(data.category,'http_error');assert.equal(data.provider_status,503);assert.match(data.error,/Yandex.*503/);assert.doesNotMatch(JSON.stringify(data),/yandex-secret/);
+});
+
+test('image diagnostic distinguishes absent response from invalid HTTP 200 without secrets',async()=>{
+ for(const [m,category,status] of [['network-fail','no_response',undefined],['invalid-image','invalid_response',200]]){mode=m;const r=await run({action:'start',world_type:'single',world_id:world,post_id:post});const data=await r.json();assert.equal(data.category,category);assert.equal(data.provider_status,status);assert.doesNotMatch(JSON.stringify(data),/secret|Кот|yandex-secret/);assert.equal(requests.filter(x=>x.url.includes('ai.api.cloud.yandex.net')).length,1);assert.equal(requests.find(x=>x.url.endsWith('kazahstagram_image_finish')).data.p_success,false);}
 });
