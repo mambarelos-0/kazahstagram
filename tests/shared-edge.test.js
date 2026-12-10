@@ -24,7 +24,7 @@ global.fetch=async(url,opt={})=>{const data=opt.body?JSON.parse(opt.body):null;r
  if(url.endsWith('/kazahstagram_shared_comment_ai_claim'))return Response.json(mode==='done'?{status:'done'}:{status:'claimed',attempt_id:attempt});
  if(url.endsWith('/kazahstagram_shared_comment_ai_finish'))return Response.json({status:'done'});
  if(url.endsWith('/kazahstagram_shared_comment_ai_fail'))return new Response(null,{status:204});
- if(url.endsWith('/kazahstagram_shared_goal_activity'))return Response.json(['Публикация игрока: привет','Личное событие «секрет»: приватная деталь']);
+ if(url.endsWith('/kazahstagram_shared_goal_actions_by_goal'))return Response.json({[client]:mode==='noActivity'?[]:['Публикация игрока: привет','приватная деталь'],[attempt]:mode==='noActivity'?[]:['Публикация игрока: привет']});
  if(url.endsWith('/kazahstagram_shared_goals_list'))return Response.json({completed:0,current:[{id:client,title:'Цель',description:'Условие',completed:false}]});
  if(url.endsWith('/kazahstagram_shared_goal_claim'))return Response.json({status:'claimed',attempt_id:attempt,goal_count:5,target_goal:{id:client,title:'Цель',description:'Условие'},evidence:data.p_evidence});
  if(url.endsWith('/kazahstagram_shared_goal_finish'))return Response.json({status:'done'});
@@ -49,7 +49,7 @@ test('shared AI avoids repeat generation for completed or running batches and re
 });
 test('private goals use authenticated server context and service-only completion',async()=>{
  mode='ok';const result=await run({world_id:world,client_id:client,task:'goal_check',replace:false,target_id:attempt,evidence:'Нашла ключ',scenario:'FAKE'});assert.equal(result.status,200);
- const request=requests.find(r=>r.url.endsWith('generate-feed'));assert.equal(request.data.mode,'goal_check');assert.equal(request.data.scenario,'История');assert.equal(request.data.text,'Нашла ключ');assert.equal(request.data.target_goal.title,'Цель');assert.match(request.data.recent[0].text,/Нашла ключ/);assert.equal(request.data.characters[0].username,'mira');const finish=requests.find(r=>r.url.endsWith('shared_goal_finish'));assert.equal(finish.headers.Authorization,'Bearer service');assert.equal(finish.data.p_result.completed,true);
+ const request=requests.find(r=>r.url.endsWith('generate-feed'));assert.equal(request.data.mode,'goal_check');assert.equal(request.data.scenario,'История');assert.equal(request.data.text,'Нашла ключ');assert.equal(request.data.target_goal.title,'Цель');assert.deepEqual(request.data.recent,[]);assert.deepEqual(request.data.goal_activity,['Публикация игрока: привет']);assert.equal(request.data.characters[0].username,'mira');const finish=requests.find(r=>r.url.endsWith('shared_goal_finish'));assert.equal(finish.headers.Authorization,'Bearer service');assert.equal(finish.data.p_result.completed,true);
  assert.equal((await run({world_id:world,client_id:client,task:'goal_check',replace:false,target_id:'fake',evidence:'x'})).status,400);
 });
 test('comments generation uses server post, avoids repeats and saves via service',async()=>{
@@ -82,4 +82,8 @@ test('public feed receives only published memories, not private event details',a
 
 test('event feed saves relationships and posts together and releases both claims on failure',async()=>{
  mode='ok';let res=await run({world_id:world,client_id:attempt,event_id:attempt});assert.equal(res.status,200);const gen=requests.filter(r=>r.url.endsWith('generate-feed'));assert.equal(gen.length,2);assert.equal(gen[0].data.fromEvent,true);const save=requests.find(r=>r.url.endsWith('shared_event_finish_progress'));assert.equal(save.data.p_relationship_attempt,attempt);assert.equal(save.data.p_event_id,attempt);assert.equal(save.headers.Authorization,'Bearer service');mode='quota';res=await run({world_id:world,client_id:attempt,event_id:attempt});assert.equal(res.status,429);assert.ok(requests.some(r=>r.url.endsWith('shared_ai_fail')));assert.ok(requests.some(r=>r.url.endsWith('shared_event_relationship_fail')));
+});
+
+test('goal checks cannot use old actions or user evidence without later saved activity',async()=>{
+ mode='noActivity';let r=await run({world_id:world,client_id:client,task:'goal_check',replace:false,target_id:attempt,evidence:'Я это сделал раньше'});assert.equal(r.status,200);assert.equal(requests.some(r=>r.url.endsWith('generate-feed')),false);assert.equal(requests.find(r=>r.url.endsWith('shared_goal_finish')).data.p_result.completed,false);r=await run();assert.equal(r.status,200);assert.equal(requests.filter(r=>r.url.endsWith('generate-feed')&&r.data.mode==='goal_progress').length,0);assert.deepEqual(requests.find(r=>r.url.endsWith('shared_feed_finish_progress')).data.p_goal_updates,[]);
 });
