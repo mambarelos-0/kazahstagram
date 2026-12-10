@@ -816,3 +816,4 @@ dialog form{padding:32px}
 #game-toast-stack{position:fixed;z-index:1000;right:16px;bottom:calc(82px + env(safe-area-inset-bottom));display:grid;gap:8px;width:min(350px,calc(100vw - 32px));pointer-events:none}
 .game-toast{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--surface, var(--bg));color:var(--ink);border:1px solid var(--violet);border-radius:16px;box-shadow:0 8px 30px #0003;padding:14px 16px;pointer-events:auto;font-weight:600}
 .game-toast button{border:0;background:transparent;color:inherit;font-size:22px;cursor:pointer}
+.admin-image-tool{margin:16px 0}.admin-image-tool summary{cursor:pointer;font-weight:700}.admin-image-tool label{display:grid;gap:6px;margin:12px 0}.admin-image-tool select{width:100%;padding:10px;border-radius:12px;color:var(--ink);background:var(--bg);border:1px solid var(--line)}#admin-image-preview img{max-width:min(320px,100%);border-radius:16px;margin-top:12px}

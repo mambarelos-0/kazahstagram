@@ -28,3 +28,6 @@ test('photo listing is authorized, signs private images, and respects quota and 
 test('global image cleanup is only reachable with service credential',async()=>{
  mode='ok';const r=await run({},env.IMAGE_CLEANUP_TOKEN);assert.equal(r.status,200);assert.equal((await r.json()).deleted,0);assert.ok(requests.some(x=>x.url.endsWith('kazahstagram_image_gc_candidates')));assert.equal(requests.some(x=>x.url.endsWith('/auth/v1/user')),false);
 });
+test('diagnostics identify the failed provider without exposing credentials',async()=>{
+ mode='provider-fail';const r=await run({action:'start',world_type:'single',world_id:world,post_id:post});const data=await r.json();assert.equal(data.stage,'image');assert.match(data.error,/Yandex/);assert.doesNotMatch(JSON.stringify(data),/yandex-secret/);
+});
