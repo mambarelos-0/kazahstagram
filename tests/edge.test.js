@@ -88,7 +88,7 @@ test('Gemini upstream status is reported without response secrets',async()=>{
 });
 
 test('20 characters are included in context and relationship changes',async()=>{
- const chars=Array.from({length:20},(_,i)=>({name:'C'+i,username:'u'+i,description:'friend',relationship:i}));providerOutput={posts:[{name:'A',username:'a',text:'Hi'}],relationship_changes:[{username:'u19',delta:2}]};const r=await (await invoke({...base,mode:'post',text:'Hello',characters:chars})).json();assert.equal(r.relationship_changes[0].username,'u19');assert.match(lastPrompt,/\"username\":\"u19\"/);assert.match(lastPrompt,/Мир живёт самостоятельно/);
+ const chars=Array.from({length:20},(_,i)=>({name:'C'+i,username:'u'+i,description:'friend',relationship:i}));providerOutput={posts:[{name:'A',username:'a',text:'Hi'}],relationship_changes:[{username:'u19',delta:2}]};const r=await (await invoke({...base,mode:'post',text:'Hello',characters:chars})).json();assert.equal(r.relationship_changes[0].username,'u19');assert.match(lastPrompt,/\"username\":\"u19\"/);assert.match(lastPrompt,/Мир живёт самостоятельно/);assert.match(lastPrompt,/Упоминать или адресовать пост персонажу не обязательно/);assert.match(lastPrompt,/равнодушным, delta равен 0/);
 });
 
 test('temporary 503 retries once while claiming the application quota only once',async()=>{
