@@ -185,3 +185,10 @@ test('optional story threads are occasional and do not require extra provider ca
 test('goal evidence must be an exact action for that goal',async()=>{
  const goals=[{id:'g',title:'Написать',description:'Новый комментарий'}];providerOutput={goal_updates:[{id:'g',completed:true,reason:'сделано',evidence:'выдумка'}]};let r=await invoke({...base,mode:'goal_progress',goals,goal_activity_by_goal:{g:['Другой пост']}});assert.deepEqual((await r.json()).goal_updates,[]);providerOutput={completed:true,reason:'готово',evidence:'выдумка'};r=await invoke({...base,mode:'goal_check',text:'Я сделал',target_goal:goals[0],goal_activity:['Другой пост'],require_evidence:true});assert.equal((await r.json()).completed,false);
 });
+test('post initiative is sometimes requested without daily caps, only for known characters',async()=>{
+ const random=Math.random;try{
+  Math.random=()=>0.1;providerOutput={posts:[{name:'A',username:'a',text:'Пост'}],direct_message:{username:'mira',text:'Привет! Как ты?'}};
+  let out=await (await invoke({...base,mode:'post',text:'Сегодня у меня концерт',characters:[{name:'Мира',username:'mira'}]})).json();assert.match(lastPrompt,/В этот раз выбери одного заинтересованного/);assert.equal(out.direct_message.username,'mira');
+  Math.random=()=>0.9;out=await (await invoke({...base,mode:'post',text:'Привет',characters:[{name:'Мира',username:'mira'}]})).json();assert.match(lastPrompt,/direct_message верни null/);assert.equal(out.direct_message,null);
+ }finally{Math.random=random;}
+});
