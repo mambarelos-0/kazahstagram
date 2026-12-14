@@ -21,6 +21,9 @@ global.fetch=async(url,opt={})=>{const data=opt.body?JSON.parse(opt.body):null;r
  if(url.endsWith('/kazahstagram_shared_comment_response_fail'))return new Response(null,{status:204});
  if(url.endsWith('/kazahstagram_shared_comments_list'))return Response.json([{name:'Мира',username:'mira',text:'Привет'}]);
  if(url.endsWith('/kazahstagram_shared_comment_context'))return Response.json({name:'Мира',username:'mira',text:'Исходный пост'});
+ if(url.endsWith('/kazahstagram_pinned_reply_claim'))return Response.json(mode==='done'?{status:'skipped'}:{status:'claimed',post_id:attempt,text:'Закреплённый текст',name:'Алия',username:'aliya',count:2});
+ if(url.endsWith('/kazahstagram_pinned_reply_finish'))return Response.json({status:'done'});
+ if(url.endsWith('/functions/v1/post-image'))return Response.json({description:'Рыжий кот на диване'});
  if(url.endsWith('/kazahstagram_shared_comment_ai_claim'))return Response.json(mode==='done'?{status:'done'}:{status:'claimed',attempt_id:attempt});
  if(url.endsWith('/kazahstagram_shared_comment_ai_finish'))return Response.json({status:'done'});
  if(url.endsWith('/kazahstagram_shared_comment_ai_fail'))return new Response(null,{status:204});
@@ -86,4 +89,8 @@ test('event feed saves relationships and posts together and releases both claims
 
 test('goal checks cannot use old actions or user evidence without later saved activity',async()=>{
  mode='noActivity';let r=await run({world_id:world,client_id:client,task:'goal_check',replace:false,target_id:attempt,evidence:'Я это сделал раньше'});assert.equal(r.status,200);assert.equal(requests.some(r=>r.url.endsWith('generate-feed')),false);assert.equal(requests.find(r=>r.url.endsWith('shared_goal_finish')).data.p_result.completed,false);r=await run();assert.equal(r.status,200);assert.equal(requests.filter(r=>r.url.endsWith('generate-feed')&&r.data.mode==='goal_progress').length,0);assert.deepEqual(requests.find(r=>r.url.endsWith('shared_feed_finish_with_initiative')).data.p_goal_updates,[]);
+});
+
+test('pinned replies use the server post and photo description with at most two comments',async()=>{
+ mode='ok';assert.equal((await run({world_id:world,client_id:client,task:'pinned_comments',post_id:client,text:'подмена'})).status,200);const generated=requests.find(r=>r.url.endsWith('generate-feed'));assert.equal(generated.data.text,'Закреплённый текст');assert.equal(generated.data.photo_description,'Рыжий кот на диване');assert.equal(generated.data.comment_count,2);const finish=requests.find(r=>r.url.endsWith('pinned_reply_finish'));assert.equal(finish.headers.Authorization,'Bearer service');assert.ok(finish.data.p_comments.length<=2);mode='done';await run({world_id:world,client_id:client,task:'pinned_comments',post_id:client});assert.equal(requests.some(r=>r.url.endsWith('generate-feed')),false);
 });
