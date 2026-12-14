@@ -10,9 +10,10 @@ global.fetch=async(url,opt={})=>{const data=typeof opt.body==='string'?JSON.pars
  if(url.endsWith('/kazahstagram_image_describe_claim'))return Response.json(true);
  if(url.endsWith('/kazahstagram_image_claim'))return Response.json(mode==='limit'?{status:'limit'}:mode==='forbidden'?{error:'Пост недоступен.'}:{status:'claimed',id:job,path,text:'Кот на прогулке'});
  if(url.endsWith('/kazahstagram_image_finish_outcome'))return new Response(null,{status:204});
- if(url.endsWith('/kazahstagram_image_list'))return Response.json(mode==='forbidden'?{error:'Мир недоступен.'}:[{post_id:post,path}]);
+ if(url.endsWith('/kazahstagram_image_list'))return Response.json(mode==='forbidden'?{error:'Мир недоступен.'}:[{id:job,post_id:post,path}]);
  if(url.endsWith('/kazahstagram_image_cleanup_candidates')||url.endsWith('/kazahstagram_image_gc_candidates'))return Response.json([]);
  if(url.includes('/storage/v1/object/sign/'))return Response.json({signedURL:`/object/sign/kazahstagram-post-images/${path}?token=short`});
+ if(url.includes('/storage/v1/object/kazahstagram-post-images/')&&opt.method!=='POST')return new Response(Uint8Array.from([255,216,255,0,0,0,0,0,0,0,0,1]),{status:200});
  if(url.includes('/storage/v1/object/kazahstagram-post-images/'))return Response.json({Key:path});
  if(url.includes('generativelanguage.googleapis.com'))return Response.json({candidates:[{content:{parts:[{text:JSON.stringify({prompt:'Кот гуляет в парке'})}]}}]});
  if(url.includes('api.cloudflare.com')&&mode==='auth-fail')return Response.json({secret:'hidden'},{status:403});
@@ -48,4 +49,7 @@ test('only certain failures release photo quota; timeouts and server errors rema
 test('player upload validates JPEG and uses ownership claim without spending generation quota',async()=>{
  mode='ok';const image=Buffer.from([255,216,255,0,0,0,0,0,0,0,0,1]).toString('base64');const r=await run({action:'upload',world_type:'single',world_id:world,post_id:post,image});assert.equal(r.status,200);assert.equal((await r.json()).status,'done');assert.ok(requests.some(x=>x.url.endsWith('kazahstagram_upload_claim')));assert.ok(requests.some(x=>x.url.endsWith('kazahstagram_upload_finish')&&x.data.p_success));assert.equal(requests.some(x=>x.url.endsWith('kazahstagram_image_claim')),false);assert.equal(requests.some(x=>x.url.includes('api.cloudflare.com')),false);
  assert.equal((await run({action:'upload',world_type:'single',world_id:world,post_id:post,image:Buffer.from('not a jpeg!').toString('base64')})).status,400);mode='forbidden';assert.equal((await run({action:'upload',world_type:'single',world_id:world,post_id:post,image})).status,403);assert.equal(requests.some(x=>x.url.includes('/storage/v1/object/')),false);
+});
+test('recognition requires world access and a bounded server-side claim',async()=>{
+ mode='ok';const r=await run({action:'describe',world_type:'single',world_id:world,post_id:post});assert.equal(r.status,200);assert.equal(requests.find(x=>x.url.endsWith('kazahstagram_image_list')).opt.headers.Authorization,'Bearer user');assert.ok(requests.some(x=>x.url.endsWith('kazahstagram_image_describe_claim')));const vision=requests.find(x=>x.url.includes('generativelanguage'));assert.equal(vision.data.contents[0].parts[1].inline_data.mime_type,'image/jpeg');assert.ok(requests.some(x=>x.url.endsWith('kazahstagram_image_describe_set')));mode='forbidden';assert.equal((await run({action:'describe',world_type:'single',world_id:world,post_id:post})).status,403);assert.equal(requests.some(x=>x.url.includes('generativelanguage')),false);
 });
